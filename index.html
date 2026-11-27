@@ -96,6 +96,11 @@ h1 span{color:#ff5d73}
 
 #minimap{position:absolute;right:max(12px,env(safe-area-inset-right));top:10px;width:min(150px,19vw);height:min(150px,19vw);border-radius:50%;pointer-events:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
 .stage{min-width:170px}.stage small{display:block;font-size:11px;opacity:.75;font-weight:normal}
+#helpAlert{position:absolute;left:50%;top:62px;transform:translateX(-50%);background:rgba(20,0,0,.72);border:2px solid #ff3b3b;color:#ff3b3b;font-weight:900;font-size:15px;padding:5px 14px;border-radius:12px;display:none;pointer-events:none;animation:hpulse .6s ease-in-out infinite alternate;white-space:nowrap;max-width:70vw;overflow:hidden;text-overflow:ellipsis;z-index:5}
+@keyframes hpulse{from{opacity:1}to{opacity:.55}}
+#helpArrow{position:absolute;display:none;pointer-events:none;transform:translate(-50%,-50%);text-align:center;font-weight:900;text-shadow:0 0 6px #000;z-index:5}#helpArrow div{font-size:34px;line-height:34px}#helpArrow span{font-size:11px;display:block;color:#fff}
+.mate.pinned{animation:hpulse .35s ease-in-out infinite alternate;box-shadow:0 0 0 2px #ff3b3b}.mate.pinned .hpnum{color:#ff5050;font-weight:900}
+body.touch #helpAlert{top:34vh;left:44%;font-size:12px;max-width:54vw;white-space:normal;text-align:center}
 /* online co-op */
 .netbox{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
 .netbox input{background:#1d1630;border:2px solid #5b4a86;color:#fff;border-radius:10px;padding:8px 10px;font-size:15px;width:120px}
@@ -153,7 +158,7 @@ body.touch #progWrap{display:none}
   <div id="hurt"></div><div id="bile"></div><div id="wailer"></div><div id="scope"></div>
   <img id="vm" alt=""><div id="muzzle"></div>
   <div id="cross"></div><div id="hitmarker"></div><div id="dmgdir"></div>
-  <canvas id="minimap"></canvas><div id="netBadge"></div><div id="objective"></div><div id="progWrap"><div id="progressbar"></div></div>
+  <canvas id="minimap"></canvas><div id="helpAlert"></div><div id="helpArrow"><div>➤</div><span></span></div><div id="netBadge"></div><div id="objective"></div><div id="progWrap"><div id="progressbar"></div></div>
   <div id="boss"><div id="bossname"></div><div id="bossbar"><div id="bossfill"></div></div></div>
   <div id="callouts"></div><div id="toast"></div><div id="prompt"></div><div id="progress"><div id="progressFill"></div></div>
   <div id="pinned"></div><div id="reloading">RELOADING…</div><div id="spectate">You died — spectating.<br><small>Teammates can defib your body.</small></div>

@@ -1227,6 +1227,7 @@ function drawMinimap() {
   // teammates
   for (const s of survivors) { if (s === P || s.dead) continue; let [x, y] = tx(s.pos.x, s.pos.z); const dd = Math.hypot(x - R, y - R); if (dd > R - 6 * dpr) { x = R + (x - R) / dd * (R - 6 * dpr); y = R + (y - R) / dd * (R - 6 * dpr); }
     g.fillStyle = s.incap || s.pinnedBy ? '#ff5050' : s.def.color; g.beginPath(); g.arc(x, y, 3.6 * dpr, 0, TAU); g.fill(); g.strokeStyle = '#000'; g.lineWidth = dpr; g.stroke();
+    if (s.incap || s.pinnedBy) { const k = (G.time * 1.6) % 1; g.strokeStyle = s.pinnedBy ? `rgba(255,60,60,${1 - k})` : `rgba(255,192,48,${1 - k})`; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(x, y, (5 + k * 12) * dpr, 0, TAU); g.stroke(); }
     if (Math.abs(s.pos.y - py) > 2) { g.fillStyle = '#fff'; g.font = `bold ${8 * dpr}px sans-serif`; g.textAlign = 'center'; g.fillText(s.pos.y > py ? '▲' : '▼', x, y - 5 * dpr); } }
   // objective
   if (G.obj) { let [x, y] = tx(G.obj.x, G.obj.z); const dd = Math.hypot(x - R, y - R), lim = R - 9 * dpr; const edge = dd > lim; if (edge) { x = R + (x - R) / dd * lim; y = R + (y - R) / dd * lim; }
@@ -1269,11 +1270,14 @@ function updateBot(s, dt) {
   if (s.beingHealed) { s.vel.set(0, 0, 0); if (!s.beingHealed.healTarget || s.beingHealed.healTarget !== s) s.beingHealed = null; else { s.yaw = Math.atan2(-(s.beingHealed.pos.x - s.pos.x), -(s.beingHealed.pos.z - s.pos.z)); return; } }
   if (s.healTarget && s.healTarget !== s) { s.vel.set(0, 0, 0); s.slot = 'medkit'; continueHeal(s, dt); return; }
   // decide destination
-  const leader = !player.dead ? player : survivors.find(o => !o.dead && o.human && o !== s) || survivors.find(o => !o.dead && o !== s) || s;
+  const leader = !player.dead ? player : survivors.find(o => !o.dead && o.human && o !== s) || null; // no human left alive → carry on with the mission
   let dest = null, wantStop = false;
   const downed = survivors.find(o => o !== s && o.incap && !o.dead);
-  const pinnedMate = survivors.find(o => o !== s && o.pinnedBy && !o.dead);
-  const threat = (ai.t <= 0 || !ai.target || ai.target.dead) ? (ai.target = nearestThreat(s, 32)) : ai.target; if (ai.t <= 0) ai.t = 0.35;
+  // a teammate pinned/pulled by a special is the most urgent thing on the map: nearest one first
+  let pinnedMate = null; { let bd = 1e9; for (const o of survivors) { if (o === s || o.dead || !o.pinnedBy || o.pinnedBy.dead) continue; const d2 = dist2(o.pos, s.pos); if (d2 < bd) { bd = d2; pinnedMate = o; } } }
+  const pinner = pinnedMate ? pinnedMate.pinnedBy : null;
+  let threat = (ai.t <= 0 || !ai.target || ai.target.dead) ? (ai.target = nearestThreat(s, 32)) : ai.target; if (ai.t <= 0) ai.t = 0.35;
+  if (pinner && (dist2(pinner.pos, s.pos) < 1600 || los(s.pos, pinner.pos, 1.5, 1))) { threat = ai.target = pinner; ai.t = 0.35; } // focus fire on the special
   const closeThreat = threat && dist2(threat.pos, s.pos) < 36;
   // healing logic
   if (s.inv.pills && totalHp(s) < 45) { s.slot = 'pills'; useWeapon(s, dt, true, true); }
@@ -1282,13 +1286,24 @@ function updateBot(s, dt) {
   if (!wantHeal && s.inv.medkit === 'medkit' && !closeThreat && !downed && !player.dead && !player.incap && player.hp < 35 && player.inv.medkit !== 'medkit' && !player.beingHealed && !player.healTarget && dist2(player.pos, s.pos) < 9) { startHeal(s, player); callout(`${s.name} is healing you — hold still`, '#8dff9e'); }
   // defib
   const body = s.inv.medkit === 'defib' && survivors.find(o => o.dead && o.body);
-  if (downed && !(closeThreat && threat.d.boss)) {
+  if (pinnedMate) { // run to the rescue: shove the special off, shoot it point-blank
+    s.reviveT = 0; const lash = pinner.type === 'lasher'; const goal = lash && dist2(pinner.pos, s.pos) > 9 && dist2(pinner.pos, pinnedMate.pos) > 4 ? pinner.pos : pinnedMate.pos;
+    const d2 = dist2(goal, s.pos); if (d2 > 2.0) dest = goal; else wantStop = true;
+    if (d2 < 9 && pinner.type !== 'rammer') { s.yaw = Math.atan2(-(pinner.pos.x - s.pos.x), -(pinner.pos.z - s.pos.z)); shove(s); }
+    if (!s.rescueCall || G.time - s.rescueCall > 6) { s.rescueCall = G.time; if (Math.random() < 0.6) callout(`${s.name}: “Hang on ${pinnedMate.isPlayer ? 'buddy' : pinnedMate.name}, I'm coming!”`, s.def.color); }
+  } else if (downed && !(closeThreat && threat.d.boss)) {
     dest = downed.pos; if (dist2(downed.pos, s.pos) < 3.5) { wantStop = true; s.reviveT += dt; s.slot = s.inv.primary ? 'primary' : 'secondary'; if (s.reviveT >= 5) { revive(downed, s); s.reviveT = 0; } } else s.reviveT = 0;
   } else { s.reviveT = 0;
     if (pinnedMate && dist2(pinnedMate.pos, s.pos) < 9 && pinnedMate.pinnedBy.type !== 'rammer') { shove(s); s.yaw = Math.atan2(-(pinnedMate.pos.x - s.pos.x), -(pinnedMate.pos.z - s.pos.z)); }
     if (body) { dest = body.body.pos; if (dist2(body.body.pos, s.pos) < 4) useDefib(s, body); }
     else if (wantHeal) { wantStop = true; s.slot = 'medkit'; useWeapon(s, dt, true, false); }
     else {
+      if (!leader) { // nobody to follow: push the objective (and work its controls)
+        const ob = G.obj; let dl = 0;
+        if (ob) { const boss = G.bossFinal && !G.bossFinal.dead && ob === G.bossFinal.pos; const d2 = dist2(ob, s.pos); if (d2 > (boss ? 140 : 2.5)) dest = new THREE.Vector3(ob.x + (survivors.indexOf(s) - 1.5) * 0.8, ob.y, ob.z); }
+        const it = interactables.find(i => !i.done && (!i.avail || i.avail()) && i.hold && dist2(i.pos, s.pos) < 6.25);
+        if (it) { dest = null; wantStop = true; s.yaw = Math.atan2(-(it.pos.x - s.pos.x), -(it.pos.z - s.pos.z)); handleUse(s, dt, true, false); }
+      } else {
       // follow formation
       const idx = survivors.indexOf(s); const ang = player.yaw + Math.PI + (idx - 2) * 0.7;
       let fx = leader.pos.x + Math.sin(ang) * -3.2, fz = leader.pos.z + Math.cos(ang) * -3.2;
@@ -1305,6 +1320,7 @@ function updateBot(s, dt) {
         if (want && (p.infinite || !p.claimed || p.claimed === s)) { p.claimed = s; dest = p.pos; if (dist2(p.pos, s.pos) < 2.2) { takePickup(s, p); dest = null; } break; }
       }
       if (dl > 1600) { botCatchUp(s, leader); } // teleport catch-up
+      }
     }
   }
   // combat
@@ -2276,14 +2292,48 @@ function buildTeamHUD() {
     box.appendChild(row); s.hud = row;
   });
 }
+const PIN_VERB = { pouncer: 'POUNCED', lasher: 'PULLED', rider: 'RIDDEN', rammer: 'CARRIED' };
+const PIN_HELP = { pouncer: 'shove or shoot the Pouncer off', lasher: 'shoot the Lasher (follow the tongue)', rider: 'shoot or shove the Rider', rammer: 'shoot the Rammer' };
+function pinVerb(s) { return (s.pinnedBy && PIN_VERB[s.pinnedBy.type]) || 'PINNED'; }
+let alertTex = null;
+function helpMarker(s) {
+  if (!s.helpMk) { const mat = new THREE.SpriteMaterial({ map: alertTex || (alertTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(w / 2, 6); g.lineTo(w - 8, h - 14); g.lineTo(8, h - 14); g.closePath(); g.fill(); g.fillStyle = '#000'; g.font = '900 72px sans-serif'; g.textAlign = 'center'; g.fillText('!', w / 2, h - 30); })), depthTest: false, depthWrite: false, transparent: true });
+    s.helpMk = new THREE.Sprite(mat); s.helpMk.renderOrder = 999; s.helpMk.scale.setScalar(0.8); worldGroup.add(s.helpMk); }
+  return s.helpMk;
+}
+function updateHelpAlerts(dt) {
+  let urgent = null, uScore = -1;
+  for (const s of survivors) {
+    const need = !s.dead && (s.pinnedBy || s.incap);
+    if (need && !s.wasNeed && s !== player) sfx('beep', 0.55, s.pinnedBy ? 1.7 : 1.2);
+    s.wasNeed = need;
+    if (s.helpMk || need) { const mk = helpMarker(s); mk.visible = !!need && s !== player; if (mk.visible) { const pin = !!s.pinnedBy; mk.material.color.set(pin ? 0xff3030 : 0xffc030); mk.position.set(s.pos.x, s.pos.y + 2.5 + Math.sin(G.time * 6) * 0.08, s.pos.z); mk.scale.setScalar((1.0 + Math.sin(G.time * (pin ? 10 : 5)) * 0.15) * Math.max(1, Math.sqrt(dist2(s.pos, camera.position)) / 14)); } }
+    if (need && s !== player) { const sc = (s.pinnedBy ? 2 : 1) * 1000 - Math.sqrt(dist2(s.pos, player.pos)); if (sc > uScore) { uScore = sc; urgent = s; } }
+  }
+  const box = $('helpAlert'), arr = $('helpArrow');
+  let msg = '', col = '#ff3b3b';
+  if (player.pinnedBy && !player.dead) msg = `⚠ YOU'RE ${pinVerb(player)}! Your team has to free you`;
+  else if (urgent) { const pin = !!urgent.pinnedBy; col = pin ? '#ff3b3b' : '#ffc030'; const d = Math.round(Math.sqrt(dist2(urgent.pos, player.pos))); msg = pin ? `⚠ ${urgent.name.toUpperCase()} ${pinVerb(urgent)}! ${PIN_HELP[urgent.pinnedBy.type] || 'help them'} · ${d}m` : `⚠ ${urgent.name.toUpperCase()} IS DOWN — hold USE on them to revive · ${d}m`; }
+  if (box.dataset.m !== msg) { box.dataset.m = msg; box.textContent = msg; box.style.display = msg ? 'block' : 'none'; box.style.borderColor = col; box.style.color = col; }
+  // off-screen arrow toward the teammate who needs help
+  if (urgent && !player.dead) {
+    const v = new THREE.Vector3(urgent.pos.x, urgent.pos.y + 1.2, urgent.pos.z).project(camera); let x = v.x, y = v.y; const behind = v.z > 1;
+    if (behind) { x = -x; y = -y; }
+    if (!behind && Math.abs(x) < 0.88 && Math.abs(y) < 0.8) arr.style.display = 'none';
+    else { const m = Math.max(Math.abs(x) / 0.88, Math.abs(y) / 0.8, 1e-3); x /= m; y /= m; if (behind && Math.abs(y) < 0.3) y = -0.6;
+      arr.style.display = 'block'; arr.style.left = ((x + 1) / 2 * 100) + '%'; arr.style.top = ((1 - y) / 2 * 100) + '%'; arr.style.color = urgent.pinnedBy ? '#ff3b3b' : '#ffc030';
+      arr.firstChild.style.transform = `rotate(${Math.atan2(-y, x)}rad)`; arr.lastChild.textContent = `${urgent.name} ${Math.round(Math.sqrt(dist2(urgent.pos, player.pos)))}m`; }
+  } else arr.style.display = 'none';
+}
 function updateHUD(dt) {
   if ((G.frameNo & 3) === 0) drawMinimap();
+  updateHelpAlerts(dt);
   for (const s of survivors) {
     const r = s.hud; if (!r) continue; const hp = r.querySelector('.hp'), tmp = r.querySelector('.tmp');
     if (s.dead) { hp.style.width = '0%'; tmp.style.width = '0%'; r.classList.add('dead'); r.querySelector('.hpnum').textContent = 'DEAD'; continue; } r.classList.remove('dead');
     if (s.incap) { hp.style.width = (s.incapHp / 3) + '%'; hp.style.background = '#e23b3b'; tmp.style.width = '0%'; r.querySelector('.hpnum').textContent = 'DOWN'; r.classList.add('down'); }
     else { r.classList.remove('down'); hp.style.width = s.hp + '%'; hp.style.background = s.hp + s.temp > 39 ? '#42d977' : s.hp + s.temp > 24 ? '#f2c14e' : '#e2463b'; tmp.style.left = s.hp + '%'; tmp.style.width = Math.min(100 - s.hp, s.temp) + '%'; r.querySelector('.hpnum').textContent = Math.ceil(s.hp + s.temp); }
-    r.classList.toggle('bw', s.incapCount >= 2 && !s.dead); r.classList.toggle('pinned', !!s.pinnedBy);
+    r.classList.toggle('bw', s.incapCount >= 2 && !s.dead); r.classList.toggle('pinned', !!s.pinnedBy); if (s.pinnedBy) r.querySelector('.hpnum').textContent = pinVerb(s);
     const invs = [s.inv.medkit, s.inv.pills, s.inv.throwable].filter(Boolean).map(id => `<img src="assets/items/${ITEMS[id].img}.png">`).join('');
     const inv = r.querySelector('.inv'); if (inv.dataset.k !== invs) { inv.innerHTML = invs; inv.dataset.k = invs; }
   }
