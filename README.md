@@ -8,4 +8,11 @@ A 3D chibi zombie co-op shooter in the style of Left 4 Dead, playable in the bro
 - Stage 2 — The Mall: hold the shutters, climb 3 floors, survive the rooftop chopper finale.
 - 4 survivors (bots fill empty slots), special infected, bosses, 4 difficulty levels.
 
+## Play online with friends (up to 4)
+1. Type your name, tap **🌐 Host game**. You get a 4-letter room code; tap **📨 Share invite** to send the link.
+2. Friends open the game, type the code and tap **Join** (or just open your invite link).
+3. Everyone picks a survivor in the room; the host chooses stage + difficulty and taps **START**. Bots fill any empty slots, and take over if someone disconnects.
+
+Online play is peer-to-peer (WebRTC via PeerJS), so no game server is needed. The host's device runs the zombies, so the host should be on the strongest phone/PC and the best connection. Same Wi-Fi works best; some strict mobile/corporate networks block peer-to-peer connections.
+
 Built with three.js. Art made with Higgsfield and Tripo 3D. The game code is in `src/`, bundled to `game.js` with esbuild.

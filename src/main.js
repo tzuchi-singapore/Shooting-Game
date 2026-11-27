@@ -12,7 +12,9 @@ import { Rig, survivorPose, zombiePose } from './rig.js';
 import * as FX from './fx.js';
 import { WCFG, ICFG, initWeapons3D, weaponProto, itemProto, cloneWeapon, loadRaw } from './weapons3d.js';
 import { SURVIVORS, WEAPONS, ITEMS, INFECTED, DIFFICULTY } from './data.js';
-import { initAudio, sfx, startAmbience, setTension, setVolume, setMix } from './audio.js';
+import { initAudio, sfx as sfx0, startAmbience, setTension, setVolume, setMix } from './audio.js';
+import { Peer } from 'peerjs';
+function sfx(n, v, r) { sfx0(n, v, r); if (NET.mode === 'host' && G && G.netLive && NET_SFX.has(n)) NET.ev.push({ e: 'sfx', n, v, r }); }
 
 const $ = id => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -395,7 +397,7 @@ function animateZombie(z, dt) {
 // ---------- Survivor ----------
 function newSurvivor(def, isPlayer, x, z) {
   const s = {
-    def, id: def.id, name: def.name, isPlayer, pos: new THREE.Vector3(x, 0, z), vel: new THREE.Vector3(), yaw: Math.PI, pitch: 0, vy: 0, onGround: true,
+    def, id: def.id, name: def.name, isPlayer, human: isPlayer, pos: new THREE.Vector3(x, 0, z), vel: new THREE.Vector3(), yaw: Math.PI, pitch: 0, vy: 0, onGround: true,
     hp: 100, temp: 0, incap: false, incapHp: 0, incapCount: 0, dead: false, pinnedBy: null, biled: 0, adren: 0,
     inv: { primary: null, secondary: { id: 'pistol', mag: 15 }, throwable: null, medkit: 'medkit', pills: null },
     slot: 'secondary', fireCd: 0, reloadT: 0, pumpT: 0, healT: 0, healTarget: null, reviveT: 0, reviveTarget: null, shoveCd: 0, shoveFatigue: 0,
@@ -441,9 +443,9 @@ function spawnZombie(type, x, z, opts = {}) {
   };
   zb.vis = makeBillboard(d.sprite, d.h, d.common ? 0.82 : 0.95);
   zb.vis.root.position.copy(zb.pos);
-  zombies.push(zb);
+  zombies.push(zb); zb.nid = ++G.zSeq;
   zb.glbId = type === 'walker_m' ? 'walker_male' : type === 'walker_f' ? 'walker_female' : ['riot', 'clown', 'shopper', 'janitor'].includes(type) ? d.sprite : type;
-  if (d.special) { sfx(type === 'rider' ? 'laugh' : type === 'pouncer' ? 'screech' : 'groan', 0.6); }
+  if (d.special && !opts.quiet) { sfx(type === 'rider' ? 'laugh' : type === 'pouncer' ? 'screech' : 'groan', 0.6); }
   return zb;
 }
 
@@ -460,9 +462,12 @@ function addPickup(kind, id, x, z, opts = {}) {
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.5, 24), new THREE.MeshBasicMaterial({ color: kind === 'weapon' ? 0x7fd0ff : id === 'ammo' ? 0xffd34d : 0x7dff9a, transparent: true, opacity: 0.6 }));
   ring.rotation.x = -Math.PI / 2; ring.position.set(x, py + 0.05, z); worldGroup.add(ring);
   const p = { kind, id, pos: new THREE.Vector3(x, py, z), spr, ring, name, count: opts.count ?? 1, infinite: opts.infinite, baseY: spr.position.y };
-  pickups.push(p); attach3DPickup(p); return p;
+  p.nid = opts.nid ?? ++G.pickSeq; if (opts.nid != null && opts.nid > G.pickSeq) G.pickSeq = opts.nid;
+  pickups.push(p); attach3DPickup(p);
+  if (opts.nid == null) netEv({ e: 'padd', nid: p.nid, kind, id, x: r2(x), y: r2(py), z: r2(z), inf: opts.infinite ? 1 : 0 });
+  return p;
 }
-function removePickup(p) { worldGroup.remove(p.spr); worldGroup.remove(p.ring); if (p.model) worldGroup.remove(p.model); pickups.splice(pickups.indexOf(p), 1); }
+function removePickup(p) { netEv({ e: 'pdel', nid: p.nid }); worldGroup.remove(p.spr); worldGroup.remove(p.ring); if (p.model) worldGroup.remove(p.model); pickups.splice(pickups.indexOf(p), 1); }
 
 function placeProps() {
   addProp('p_weapon_table', -4.6, 6.3, Math.PI / 2); addProp('p_weapon_table', 4.6, 6.3, -Math.PI / 2);
@@ -588,7 +593,7 @@ function fireHitscan(shooter, origin, dir, w) {
     const d = dir.clone(); const sp = w.spread * (shooter.isPlayer && G.zoom ? (G.scope ? 0.15 : 0.45) : 1) * (shooter.isPlayer && player.vel.lengthSq() > 4 ? 1.5 : 1);
     if (sp > 0) { d.x += rand(-sp, sp); d.y += rand(-sp, sp) * 0.8; d.z += rand(-sp, sp); d.normalize(); }
     let wallT = rayWorld(origin, d, w.range);
-    if (shooter.isPlayer) for (const b of [...barrels]) { const bt = rayBarrel(origin, d, b); if (bt !== null && bt < wallT) { b.hp -= w.dmg; FX.sparks(origin.clone().addScaledVector(d, bt), null, 4); if (b.hp <= 0) blowBarrel(b, shooter); wallT = bt; } }
+    if (shooter.human) for (const b of [...barrels]) { const bt = rayBarrel(origin, d, b); if (bt !== null && bt < wallT) { b.hp -= w.dmg; FX.sparks(origin.clone().addScaledVector(d, bt), null, 4); if (b.hp <= 0) blowBarrel(b, shooter); wallT = bt; } }
     const hits = [];
     for (const z of zombies) { if (z.dead) continue; const h = rayZombie(origin, d, z); if (h && h.t < wallT) hits.push({ z, ...h }); }
     hits.sort((a, b) => a.t - b.t);
@@ -599,7 +604,7 @@ function fireHitscan(shooter, origin, dir, w) {
       dmg *= zone === 'head' ? (zd.boss ? 1.25 : zd.common ? 2.6 : 1.75) : zone === 'leg' ? (zd.boss ? 0.85 : zd.common ? 0.6 : 0.75) : 1;
       // riot guards: body armour stops shots from the front — flank them or go for the head
       if (zd.armored && zone !== 'head') { const tg = h.z.target; let fx = h.z.vel.x, fz = h.z.vel.z; if (tg) { fx = tg.pos.x - h.z.pos.x; fz = tg.pos.z - h.z.pos.z; } const fl = Math.hypot(fx, fz) || 1; if ((d.x * fx + d.z * fz) / fl < -0.25) { dmg *= 0.1; FX.sparks(origin.clone().addScaledVector(d, h.t), null, 4); if (shooter.isPlayer && Math.random() < 0.3) sfx('hit', 0.3, 2); } }
-      if (zone === 'head' && shooter.isPlayer) shooter.stats.heads++;
+      if (zone === 'head' && shooter.human) shooter.stats.heads++;
       if (zone === 'leg' && !zd.boss) h.z.limp = 2.5;
       if (zone === 'body' && !zd.boss && w.dmg * (w.pellets || 1) >= 40) h.z.stun = Math.max(h.z.stun, zd.common ? 0.14 : 0.06);
       if (shooter.upgrade === 'ammo_fire' && !h.z.d.fireproof) h.z.burn = 6;
@@ -617,6 +622,7 @@ function fireHitscan(shooter, origin, dir, w) {
 }
 function damageZombie(z, dmg, src, head, dir) {
   if (z.dead) return;
+  if (isClient()) { z.flash = 0.12; spawnPuff(new THREE.Vector3(z.pos.x, z.pos.y + z.d.h * (head ? 0.75 : 0.45), z.pos.z), z.d.common ? 0x6a8a3a : 0x8a3a6a, head ? 6 : 3); if (src === player) { hitMarker(head); sfx('hit', 0.35); } return; }
   z.hp -= dmg; z.flash = 0.12; z.alerted = true; if (z.state === 'idle') z.state = 'chase';
   if (src && src.pos && !z.target) z.target = src;
   spawnPuff(new THREE.Vector3(z.pos.x, z.pos.y + z.d.h * (head ? 0.75 : 0.45), z.pos.z), z.d.common ? 0x6a8a3a : 0x8a3a6a, head ? 6 : 3);
@@ -637,6 +643,7 @@ function killZombie(z, src) {
 }
 function releasePin(z) { if (z.pinning) { z.pinning.pinnedBy = null; z.pinning = null; } }
 function explode(x, y, z, radius, dmg, src) {
+  netEv({ e: 'boom', x: r2(x), y: r2(y), z: r2(z), R: radius });
   sfx('explosion', 1); shake(0.6);
   FX.explosionFX(new THREE.Vector3(x, Math.max(0.1, y), z), radius); expLight.position.set(x, y + 1.5, z); expLight.intensity = 90;
   for (const b of [...barrels]) if (!b.dead && dist2(b.pos, { x, y, z }) < radius * radius) setTimeout(() => blowBarrel(b, src), 150);
@@ -646,7 +653,7 @@ function explode(x, y, z, radius, dmg, src) {
 
 // ---------- Survivor damage / health ----------
 function hurt(s, amt, src, common) {
-  if (s.dead || G.over || G.won) return;
+  if (s.dead || G.over || G.won || isClient()) return;
   const D = DIFFICULTY[G.diff]; amt *= common ? D.commonDmg : D.dmgTaken;
   if (s.incap) { s.incapHp -= amt; if (s.incapHp <= 0) die(s); return; }
   s.stats.dmg += amt; G.intensity = Math.min(1, G.intensity + amt / 60);
@@ -669,7 +676,7 @@ function die(s) {
   s.body = { pos: s.pos.clone() };
   if (survivors.every(x => x.dead || x.incap)) setTimeout(() => survivors.every(x => x.dead || x.incap) && gameOver(), 1500);
 }
-function revive(s, by) { s.incap = false; s.hp = 1; s.temp = 30; s.incapHp = 0; if (by) by.stats.revives++; callout(`${by ? by.name : ''} revived ${s.name}`, '#8dff9e'); }
+function revive(s, by) { if (isClient()) return; s.incap = false; s.hp = 1; s.temp = 30; s.incapHp = 0; if (by) by.stats.revives++; callout(`${by ? by.name : ''} revived ${s.name}`, '#8dff9e'); }
 function healWithKit(s) { const missing = 100 - s.hp; s.hp = Math.min(100, s.hp + missing * 0.8 + 1); s.temp = 0; s.incapCount = 0; sfx('heal', 0.6); }
 function bile(s) { s.biled = 15; if (s.isPlayer) { $('bile').style.opacity = 1; } G.mobQueue += Math.round(30 * DIFFICULTY[G.diff].horde); sfx('horde', 0.7); }
 
@@ -678,6 +685,7 @@ function bile(s) { s.biled = 15; if (s.isPlayer) { $('bile').style.opacity = 1; 
 // ============================================================
 const projGeo = new THREE.SphereGeometry(0.14, 8, 8);
 function throwProjectile(kind, from, dir, src) {
+  if (isClient()) { if (src === player) NET.lock.throwable = G.time + 0.8; return; }
   let mesh;
   const img = { frag: 'i_frag_grenade', molotov: 'i_molotov', pipebomb: 'i_pipe_bomb', lurejar: 'i_lure_jar' }[kind];
   if (ICFG[kind]) { mesh = new THREE.Group(); const fb = new THREE.Sprite(new THREE.SpriteMaterial({ map: SPR[img]?.tex || null })); fb.scale.set(0.3, 0.3, 1); mesh.add(fb); itemProto(kind).then(pr => { if (pr) { const m = pr.clone(true); m.position.y = -(pr.userData.h || 0.2) / 2; mesh.add(m); fb.visible = false; } }); }
@@ -725,6 +733,7 @@ function updateProjectiles(dt) {
 function removeProj(i) { const p = projectiles[i]; if (p.light) { p.light.intensity = 0; p.light.userData.busy = null; } worldGroup.remove(p.mesh); projectiles.splice(i, 1); }
 function grabFireLight(owner) { const l = fireLights.find(x => !x.userData.busy) || fireLights.reduce((a, b) => (a.userData.t0 || 0) < (b.userData.t0 || 0) ? a : b); l.userData.busy = owner; l.userData.t0 = G.time; return l; }
 function addHazard(kind, x, z, r, life, src, y = 0) {
+  netEv({ e: 'haz', k: kind, x: r2(x), y: r2(y), z: r2(z), r, l: life });
   const mat = new THREE.MeshBasicMaterial({ color: kind === 'fire' ? 0xff6a10 : 0x9cff3a, transparent: true, opacity: kind === 'fire' ? 0.35 : 0.5, depthWrite: false, blending: kind === 'fire' ? THREE.AdditiveBlending : THREE.NormalBlending, map: FX.TEXFX.goo });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.2, r * 2.2), mat); m.rotation.x = -Math.PI / 2; m.position.set(x, y + 0.05, z); worldGroup.add(m);
   const h = { kind, pos: new THREE.Vector3(x, y, z), r, life, t: 0, mesh: m, light: null, src };
@@ -743,8 +752,8 @@ function updateHazards(dt) {
       if (Math.random() < dt * 4) FX.smokePuff(new THREE.Vector3(h.pos.x + rand(-1, 1), h.pos.y + 1.6, h.pos.z + rand(-1, 1)), 1.1);
     }
     if (h.kind === 'acid' && near && Math.random() < 0.5) { const a = Math.random() * TAU, rr = Math.random() * h.r; FX.emit({ pos: new THREE.Vector3(h.pos.x + Math.cos(a) * rr, h.pos.y + 0.06, h.pos.z + Math.sin(a) * rr), tex: 'goo', additive: false, color: 0x9cff3a, vel: new THREE.Vector3(0, 0.6, 0), life: 0.5, size0: 0.05, size1: 0.18, floor: false }); }
-    for (const z of zombies) { if (z.dead || dist2h(z.pos, h.pos) > h.r * h.r || Math.abs(z.pos.y - h.pos.y) > 1.2) continue; if (h.kind === 'fire' && !z.d.fireproof) { z.burn = 4; damageZombie(z, (z.d.boss ? 70 : 90) * dt, h.src); } }
-    for (const s of survivors) { if (s.dead || dist2h(s.pos, h.pos) > h.r * h.r || Math.abs(s.pos.y - h.pos.y) > 1.2) continue; const ramp = h.kind === 'acid' ? Math.min(1, h.t / 1.5) : 1; hurt(s, (h.kind === 'fire' ? 5 : (s.incap ? 8 : 12) * ramp) * dt); }
+    if (!isClient()) for (const z of zombies) { if (z.dead || dist2h(z.pos, h.pos) > h.r * h.r || Math.abs(z.pos.y - h.pos.y) > 1.2) continue; if (h.kind === 'fire' && !z.d.fireproof) { z.burn = 4; damageZombie(z, (z.d.boss ? 70 : 90) * dt, h.src); } }
+    if (!isClient()) for (const s of survivors) { if (s.dead || dist2h(s.pos, h.pos) > h.r * h.r || Math.abs(s.pos.y - h.pos.y) > 1.2) continue; const ramp = h.kind === 'acid' ? Math.min(1, h.t / 1.5) : 1; hurt(s, (h.kind === 'fire' ? 5 : (s.incap ? 8 : 12) * ramp) * dt); }
     if (h.t >= h.life) { worldGroup.remove(h.mesh); if (h.light && h.light.userData.busy === h) { h.light.intensity = 0; h.light.userData.busy = null; } hazards.splice(i, 1); }
   }
 }
@@ -865,6 +874,7 @@ function toggleZoom() {
   $('cross').style.opacity = G.zoom && !G.scope ? 0.35 : 1; $('bZoom')?.classList.toggle('on', G.zoom); sfx('ui', 0.25);
 }
 function startReload(s) {
+  if (isClient() && s === player) NET.ctr.reload++;
   const w = curWeapon(s); const it = s.inv[s.slot]; if (!w || w.melee || !it || s.reloadT > 0) return;
   if (it.mag >= w.mag) return; if (w.reserve !== Infinity && (it.reserve ?? 0) <= 0) return;
   s.reloadT = w.shellReload ? w.reload : w.reload * (s.adren > 0 ? 0.6 : 1); s.reloadTotal = s.reloadT; s.reloading = true;
@@ -887,15 +897,15 @@ function useWeapon(s, dt, wantFire, firstPress) {
   s.fireCd -= dt; s.pumpT -= dt;
   const slot = s.slot;
   if (slot === 'throwable') { if (wantFire && firstPress && s.fireCd <= 0) { throwProjectile(s.inv.throwable, eyePos(s).addScaledVector(aimDir(s), 0.5), aimDir(s), s); s.inv.throwable = null; s.fireCd = 0.6; sfx('swing', s.isPlayer ? 0.5 : 0.2); backToGun(s); if (s.isPlayer) toast('Thrown!'); } return; }
-  if (slot === 'pills') { if (wantFire && firstPress) { const kind = s.inv.pills; if (kind === 'pills') { s.temp = Math.min(100 - s.hp, s.temp + 50); sfx('pills', 0.7); } else { s.temp = Math.min(100 - s.hp, s.temp + 25); s.adren = 15; sfx('defib', 0.3); } s.inv.pills = null; backToGun(s); if (s.isPlayer) toast(kind === 'pills' ? '+50 temporary health' : 'Adrenaline rush! Faster move & heal'); } return; }
+  if (slot === 'pills') { if (wantFire && firstPress) { if (isClient() && s === player) NET.lock.pills = G.time + 0.8; const kind = s.inv.pills; if (kind === 'pills') { s.temp = Math.min(100 - s.hp, s.temp + 50); sfx('pills', 0.7); } else { s.temp = Math.min(100 - s.hp, s.temp + 25); s.adren = 15; sfx('defib', 0.3); } s.inv.pills = null; backToGun(s); if (s.isPlayer) toast(kind === 'pills' ? '+50 temporary health' : 'Adrenaline rush! Faster move & heal'); } return; }
   if (slot === 'medkit') {
     const kind = s.inv.medkit;
     if (kind === 'defib') { if (wantFire && firstPress) { const body = survivors.find(o => o.dead && o.body && dist2(o.body.pos, s.pos) < 6.25); if (body) { s.healT += 0; useDefib(s, body); } else if (s.isPlayer) toast('Find a fallen teammate\'s body to use the defibrillator'); } return; }
-    if (s.isPlayer) {
+    if (s.human) {
       // tap FIRE: heal yourself (or the teammate you're looking at); tap again to cancel. USE heals the nearest hurt teammate (see handleUse)
       if (firstPress && wantFire) {
         if (s.healTarget) { cancelHeal(s, 'Healing cancelled'); return; }
-        const tm = lookedAtSurvivor(2.8); const t = tm && !tm.incap && !tm.dead && tm.hp < 100 ? tm : s;
+        const tm = lookedAtSurvivor(2.8, s); const t = tm && !tm.incap && !tm.dead && tm.hp < 100 ? tm : s;
         startHeal(s, t);
       }
       continueHeal(s, dt); return;
@@ -908,13 +918,13 @@ function useWeapon(s, dt, wantFire, firstPress) {
   }
   const w = curWeapon(s); const it = s.inv[slot]; if (!w) return;
   if (!wantFire || s.fireCd > 0 || s.pumpT > 0) return;
-  if (!w.auto && !w.melee && !firstPress && s.isPlayer) return;
+  if (!w.auto && !w.melee && !firstPress && s.human) return;
   if (w.melee) {
     if (w.chainsaw) { if (it.fuel <= 0) { if (s.isPlayer && firstPress) toast('Out of fuel'); return; } it.fuel -= w.rof; }
-    s.fireCd = w.rof; s.shotT = G.time; meleeAttack(s, w); if (s.isPlayer) vmKick = 1; return;
+    s.fireCd = w.rof; s.shotT = G.time; s.shotN = (s.shotN || 0) + 1; meleeAttack(s, w); if (s.isPlayer) vmKick = 1; return;
   }
   if (it.mag <= 0) { if (s.isPlayer && firstPress) sfx('dry', 0.5); startReload(s); return; }
-  it.mag--; s.shotT = G.time; s.fireCd = w.rof * (s.isPlayer ? 1 : 1.25); if (w.pump) s.pumpT = 0; s.stats.shots++;
+  it.mag--; s.shotT = G.time; s.shotN = (s.shotN || 0) + 1; s.fireCd = w.rof * (s.human ? 1 : 1.25); if (w.pump) s.pumpT = 0; s.stats.shots++;
   const o = eyePos(s), d = aimDir(s);
   if (w.projectile) throwProjectile(w.projectile, o.clone().addScaledVector(d, 0.6), d, s);
   else fireHitscan(s, o, d, w);
@@ -937,7 +947,7 @@ function meleeAttack(s, w) {
   G.noise = { pos: s.pos.clone(), r: w.chainsaw ? 30 : 6 };
 }
 function shove(s) {
-  if (s.shoveCd > 0) return; s.shoveT = G.time; s.shoveFatigue += 1; s.shoveCd = s.shoveFatigue > 4 ? 1.2 : 0.55;
+  if (s.shoveCd > 0) return; s.shoveN = (s.shoveN || 0) + 1; if (isClient() && s === player) NET.ctr.shove++; s.shoveT = G.time; s.shoveFatigue += 1; s.shoveCd = s.shoveFatigue > 4 ? 1.2 : 0.55;
   const d = aimDir(s); sfx('swing', s.isPlayer ? 0.5 : 0.15); if (s.isPlayer) vmShove = 1;
   for (const z of zombies) {
     if (z.dead || z.d.boss || z.type === 'rammer') continue; const dx = z.pos.x - s.pos.x, dz = z.pos.z - s.pos.z; const L = Math.hypot(dx, dz); if (L > 2.3) continue;
@@ -948,23 +958,24 @@ function shove(s) {
   // free a teammate (shove the victim frees pounced/ridden/tongued)
   for (const o of survivors) if (o !== s && o.pinnedBy && dist2(o.pos, s.pos) < 5 && o.pinnedBy.type !== 'rammer') { const z = o.pinnedBy; releasePin(z); z.stun = 1.5; callout(`${s.name} freed ${o.name}`, '#8dff9e'); }
 }
-function startHeal(s, t) {
+function startHeal(s, t) { if (isClient()) return;
   if (t === s && s.hp >= 100) { if (s.isPlayer) toast('You are at full health — stand next to a hurt teammate and press USE to heal them'); return; }
   if (t.hp >= 100) { if (s.isPlayer) toast(`${t.name} is already at full health`); return; }
   s.healTarget = t; s.healT = 0; t.beingHealed = s; sfx('ui', 0.3);
   if (s.isPlayer) toast(t === s ? 'Healing yourself… (tap FIRE to cancel)' : `Healing ${t.name}… (tap FIRE to cancel)`);
 }
-function cancelHeal(s, msg) { if (s.healTarget) s.healTarget.beingHealed = null; s.healTarget = null; s.healT = 0; if (msg && s.isPlayer) toast(msg); }
-function continueHeal(s, dt) {
+function cancelHeal(s, msg) { if (isClient()) return; if (s.healTarget) s.healTarget.beingHealed = null; s.healTarget = null; s.healT = 0; if (msg && s.isPlayer) toast(msg); }
+function continueHeal(s, dt) { if (isClient()) return; return continueHeal0(s, dt); }
+function continueHeal0(s, dt) {
   const t = s.healTarget; if (!t) return;
   if (t.dead || t.incap || s.incap || s.pinnedBy || (t !== s && dist2(t.pos, s.pos) > 16) || s.inv.medkit !== 'medkit') { cancelHeal(s, s.isPlayer ? 'Healing interrupted' : null); return; }
   s.healT += dt * (s.adren > 0 ? 1.7 : 1);
   if (s.healT >= 5) { healWithKit(t); t.beingHealed = null; if (t !== s) { callout(`${s.name} healed ${t.name}`, '#8dff9e'); s.stats.revives += 0; } s.inv.medkit = null; s.healT = 0; s.healTarget = null; backToGun(s); if (s.isPlayer) toast(t === s ? 'Healed!' : `${t.name} healed!`); }
 }
-function useDefib(s, target) { target.dead = false; target.incap = false; target.hp = 50; target.temp = 0; target.incapCount = 0; target.pos.copy(target.body.pos); target.body = null; s.inv.medkit = null; sfx('defib', 0.8); callout(`${s.name} shocked ${target.name} back to life!`, '#8dff9e'); backToGun(s); }
-function lookedAtSurvivor(range) {
-  const o = eyePos(player), d = aimDir(player); let best = null, bd = range;
-  for (const s of survivors) { if (s === player) continue; const to = s.pos.clone().setY(s.pos.y + 0.8).sub(o); const L = to.length(); if (L > bd) continue; if (to.normalize().dot(d) > 0.85) { best = s; bd = L; } }
+function useDefib(s, target) { if (isClient()) return; target.dead = false; target.incap = false; target.hp = 50; target.temp = 0; target.incapCount = 0; target.pos.copy(target.body.pos); target.body = null; s.inv.medkit = null; sfx('defib', 0.8); callout(`${s.name} shocked ${target.name} back to life!`, '#8dff9e'); backToGun(s); }
+function lookedAtSurvivor(range, who = player) {
+  const o = eyePos(who), d = aimDir(who); let best = null, bd = range;
+  for (const s of survivors) { if (s === who) continue; const to = s.pos.clone().setY(s.pos.y + 0.8).sub(o); const L = to.length(); if (L > bd) continue; if (to.normalize().dot(d) > 0.85) { best = s; bd = L; } }
   return best;
 }
 
@@ -994,6 +1005,7 @@ function updatePlayer(dt) {
   // actions
   const tapF = input.fireTap; input.fireTap = false;
   const fire = (input.fire || tapF) && !s.incap && !pinned; const first = fire && (!prevFire || tapF);
+  if (isClient()) { NET.fireHeld = !!input.fire && !pinned; if ((input.fire || tapF) && (!prevFire || tapF)) NET.ctr.fire++; }
   if (s.incap) { // incapped: can still shoot pistol
     if (input.fire && s.inv.secondary && !WEAPONS[s.inv.secondary.id].melee) { s.slot = 'secondary'; useWeapon(s, dt, true, !prevFire); }
   } else if (!pinned) useWeapon(s, dt, fire, first);
@@ -1004,6 +1016,7 @@ function updatePlayer(dt) {
   const tapU = input.useTap; input.useTap = false;
   const use = (keys.KeyE || input.use || tapU) && !s.incap && !pinned;
   const healTap = (input.healTap || (keys.KeyH && !prevHealKey)) && !s.incap && !pinned; input.healTap = false; prevHealKey = !!keys.KeyH;
+  if (isClient()) { NET.useHeld = !!use; if (use && (!prevUse || tapU)) NET.ctr.use++; if (healTap) NET.ctr.heal++; }
   handleUse(s, dt, use, use && (!prevUse || tapU), healTap); prevUse = use;
   // camera
   const e = eyePos(s); const bob = s.onGround ? Math.sin(G.time * 11) * Math.min(1, Math.hypot(s.vel.x, s.vel.z) / 6) * 0.035 : 0;
@@ -1025,7 +1038,7 @@ function handleUse(s, dt, held, pressed, healTap = false) {
     s.reviveT = 0;
     // a hurt teammate nearby + a medkit: offered on its own HEAL button so it never blocks USE
     let mate = null;
-    if (s.isPlayer && s.inv.medkit === 'medkit' && !s.healTarget) { let md = 9; for (const o of survivors) { if (o === s || o.dead || o.incap || o.hp >= 100 || o.beingHealed) continue; const d2 = dist2(o.pos, s.pos); if (d2 < md) { md = d2; mate = o; } } }
+    if (s.human && s.inv.medkit === 'medkit' && !s.healTarget) { let md = 9; for (const o of survivors) { if (o === s || o.dead || o.incap || o.hp >= 100 || o.beingHealed) continue; const d2 = dist2(o.pos, s.pos); if (d2 < md) { md = d2; mate = o; } } }
     const doHeal = () => { if (s.slot !== 'medkit') { s.lastSlot = s.slot; s.slot = 'medkit'; updateViewmodel(); } startHeal(s, mate); };
     if (mate && healTap) { doHeal(); mate = null; }
     if (s.healTarget && s.isPlayer) prompt = s.healTarget === s ? 'Healing yourself…' : `Healing ${s.healTarget.name}…`;
@@ -1038,7 +1051,7 @@ function handleUse(s, dt, held, pressed, healTap = false) {
     if (body && !best) { prompt = `Press 4 then FIRE to defibrillate ${body.name}`; }
     if (!best && mate) { prompt = `USE / HEAL: heal ${mate.name} (${Math.ceil(totalHp(mate))} HP)`; if (pressed) { doHeal(); mate = null; } }
     if (best && !s.healTarget) {
-      if (best.hold) { prompt = `Hold USE: ${best.label}`; if (held) { useHoldT += dt; progress = useHoldT / best.hold; if (useHoldT >= best.hold) { useHoldT = 0; best.done = true; if (best.onUse) best.onUse(best, s); else startCrescendo(best); } } else useHoldT = 0; }
+      if (best.hold) { prompt = `Hold USE: ${best.label}`; if (held) { s.useHoldT = (s.useHoldT || 0) + dt; progress = s.useHoldT / best.hold; if (s.useHoldT >= best.hold) { s.useHoldT = 0; if (!isClient()) { best.done = true; if (best.onUse) best.onUse(best, s); else startCrescendo(best); } } } else s.useHoldT = 0; }
       else { prompt = pickupPrompt(best, s); if (pressed) takePickup(s, best); }
       if (mate && s.isPlayer) prompt += `   ·   ✚ HEAL: ${mate.name} (${Math.ceil(totalHp(mate))} HP)`;
     }
@@ -1050,7 +1063,7 @@ function pickupPrompt(p, s) {
   if (p.kind === 'weapon') { const w = WEAPONS[p.id]; const cur = w.slot === 'primary' ? s.inv.primary : s.inv.secondary; return cur && cur.id === p.id ? `USE: refill ${w.name}` : `USE: take ${w.name}`; }
   if (p.id === 'ammo') return 'USE: refill ammo'; return `USE: take ${p.name}`;
 }
-function takePickup(s, p) {
+function takePickup(s, p) { if (isClient()) return;
   let took = true;
   if (p.kind === 'weapon') {
     const w = WEAPONS[p.id];
@@ -1256,7 +1269,7 @@ function updateBot(s, dt) {
   if (s.beingHealed) { s.vel.set(0, 0, 0); if (!s.beingHealed.healTarget || s.beingHealed.healTarget !== s) s.beingHealed = null; else { s.yaw = Math.atan2(-(s.beingHealed.pos.x - s.pos.x), -(s.beingHealed.pos.z - s.pos.z)); return; } }
   if (s.healTarget && s.healTarget !== s) { s.vel.set(0, 0, 0); s.slot = 'medkit'; continueHeal(s, dt); return; }
   // decide destination
-  const leader = player.dead ? survivors.find(o => !o.dead && !o.isPlayer && o !== s) || s : player;
+  const leader = !player.dead ? player : survivors.find(o => !o.dead && o.human && o !== s) || survivors.find(o => !o.dead && o !== s) || s;
   let dest = null, wantStop = false;
   const downed = survivors.find(o => o !== s && o.incap && !o.dead);
   const pinnedMate = survivors.find(o => o !== s && o.pinnedBy && !o.dead);
@@ -1533,7 +1546,7 @@ function spawnPointNear(minD, maxD, preferAhead = 0.6) {
     if (c.z > -12 && z > -14) continue; // never inside start room
     const p = new THREE.Vector3(x, 0, z); let ok = true;
     for (const s of survivors) if (!s.dead && dist2(s.pos, p) < minD * minD * 0.6) ok = false;
-    if (ok && !survivors.some(s => s.isPlayer && los(s.pos, p, 1.3, 1) && dist2(s.pos, p) < 900)) return p;
+    if (ok && !survivors.some(s => s.human && !s.dead && los(s.pos, p, 1.3, 1) && dist2(s.pos, p) < 900)) return p;
     if (ok && i > 14) return p;
   }
   return new THREE.Vector3(rand(-10, 10), 0, clamp(c.z - maxD, LEVEL_END + 15, -15));
@@ -1574,7 +1587,7 @@ function updateDirector(dt) {
   if (G.lure) { G.lure.t -= dt; if (G.lure.t <= 0) G.lure = null; }
   G.noise = null;
   // car alarm
-  if (alarmCar && !G.alarmed) { for (const s of survivors) if (s.isPlayer && s.fireCd > 0 && dist2(s.pos, alarmCar.g.position) < 9 && Math.random() < 0.01) triggerAlarm(); }
+  if (alarmCar && !G.alarmed) { for (const s of survivors) if (s.human && s.fireCd > 0 && dist2(s.pos, alarmCar.g.position) < 9 && Math.random() < 0.01) triggerAlarm(); }
 }
 
 // ============================================================
@@ -1603,7 +1616,7 @@ const STAGE1 = {
     else G.obj = G.bossFinal && !G.bossFinal.dead ? G.bossFinal.pos : V3(0, 0, -414);
   },
   winCheck() {
-    if (G.finale && G.bossFinal?.dead && !G.won) { const living = survivors.filter(s => !s.dead); if (living.length && living.every(s => s.pos.z < -411 && !s.incap)) victory(); else if (player.pos.z < -411) { survivors.forEach(s => { if (!s.dead && !s.isPlayer && !s.incap && s.pos.z > -411 && dist2(s.pos, player.pos) > 25) { s.pos.set(rand(-3, 3), 0, -414); } }); $('objective').textContent = 'Waiting for teammates… (revive anyone down)'; } }
+    if (G.finale && G.bossFinal?.dead && !G.won) { const living = survivors.filter(s => !s.dead); if (living.length && living.every(s => s.pos.z < -411 && !s.incap)) victory(); else if (player.pos.z < -411) { survivors.forEach(s => { if (!s.dead && !s.human && !s.incap && s.pos.z > -411 && dist2(s.pos, player.pos) > 25) { s.pos.set(rand(-3, 3), 0, -414); } }); $('objective').textContent = 'Waiting for teammates… (revive anyone down)'; } }
   },
   begin(checkpoint) {
     const startZ = checkpoint || 6.5;
@@ -1886,7 +1899,7 @@ function mallPoint(minD, maxD) {
   else if (G.s2.phase === 1) pool = S.lot.filter(p => p.z > 14);
   else pool = S.inside.concat(G.s2.shutters.some(s => s.prog < 0.55) ? S.lot : []);
   const cand = pool.filter(p => { const d = Math.sqrt(dist2(p, c)); return d > minD * 0.7 && d < maxD * 1.6 && survivors.every(s => s.dead || dist2(s.pos, p) > 144); });
-  const hidden = cand.filter(p => !survivors.some(s => s.isPlayer && !s.dead && los(s.pos, p, 1.5, 1) && dist2(s.pos, p) < 1600));
+  const hidden = cand.filter(p => !survivors.some(s => s.human && !s.dead && los(s.pos, p, 1.5, 1) && dist2(s.pos, p) < 1600));
   const list = hidden.length ? hidden : cand.length ? cand : pool;
   const pick = list[(Math.random() * list.length) | 0]; const bay = G.s2.bays.find(b => b.pos === pick); if (bay) { bay.rattle = 1.2; if (dist2(bay.pos, player.pos) < 900) sfx('hit', 0.5, 0.45); }
   return pick.clone();
@@ -1929,7 +1942,7 @@ const STAGE2 = {
   spawnPoint: (a, b) => mallPoint(a, b),
   scatter: p => ({ x: p.x + rand(-1.6, 1.6), y: p.y, z: p.z + rand(-1.6, 1.6) }),
   commonType() { const r = Math.random(); return r < 0.3 ? 'shopper' : r < 0.45 ? 'janitor' : r < 0.66 ? 'walker_m' : r < 0.87 ? 'walker_f' : r < 0.95 ? 'riot' : 'clown'; },
-  started: () => !!G.s2 && player.pos.z < 54,
+  started: () => !!G.s2 && G.humans.some(h => h.pos.z < 54),
   progress() { const s = G.s2; return s.phase === 0 ? clamp((56 - player.pos.z) / 56, 0, 1) * 0.2 : s.phase === 1 ? 0.25 + 0.1 * s.shutters.filter(x => x.prog > 0.98).length : s.phase === 2 ? 0.55 + clamp(player.pos.y / 10, 0, 1) * 0.2 : s.phase === 3 ? 0.75 + 0.2 * (1 - s.finT / 150) : 0.97; },
   director(dt, D) {
     const s = G.s2;
@@ -1937,7 +1950,7 @@ const STAGE2 = {
     for (const sh of s.shutters) { if (sh.closing && sh.prog < 1) sh.prog = Math.min(1, sh.prog + dt / 7); if (!sh.closing && sh.prog > 0 && sh.hp > 0 && sh.prog < 0.31) sh.prog = Math.max(0, sh.prog - dt * 0.5); sh.mesh.scale.y = Math.max(0.02, sh.prog); sh.col.disabled = sh.prog < 0.55; sh.mesh.position.z *= 0.8; sh.lamp.material.color.set(sh.prog > 0.98 ? 0x30ff60 : sh.closing ? 0xffc030 : 0xff3030); }
     for (const b of s.bays) if (b.rattle > 0) { b.rattle -= dt; b.holder.position.x = b.base + Math.sin(G.time * 70) * 0.05 * Math.min(1, b.rattle); }
     const pin = inMall(player.pos);
-    if (s.phase === 0) { G.obj = V3(0, 0, -2); $('objective').textContent = 'Cross the parking lot and get into the mall'; if (pin && player.pos.z < -3) startShutterEvent(); }
+    if (s.phase === 0) { G.obj = V3(0, 0, -2); $('objective').textContent = 'Cross the parking lot and get into the mall'; if (G.humans.some(h => inMall(h.pos) && h.pos.z < -3)) startShutterEvent(); }
     if (s.phase === 1) {
       const open = s.shutters.filter(x => x.prog < 0.98); const p = open.slice().sort((a, b) => dist2(a.panel.pos, player.pos) - dist2(b.panel.pos, player.pos))[0];
       G.obj = p ? p.panel.pos : V3(0, 0, -6);
@@ -1950,7 +1963,7 @@ const STAGE2 = {
       if (f < 2) { let best = null, bd = 1e9; for (const es of NAV.escs) if (es.lo === f) { const d = dist2h(es.up[0], player.pos); if (d < bd) { bd = d; best = es.up[0]; } } G.obj = best; }
       else G.obj = V3(-4, M.FH * 2, -67.3);
       $('objective').textContent = f < 2 ? `Head up the escalators to LEVEL 2 — find the radio in the food court` : 'Use the radio in the food court';
-      if (!s.jug && player.pos.y > 4) { s.jug = true; const j = spawnZombie('juggernaut', -14, -63, { y: M.FH }); G.boss = j; sfx('roar_long', 1); callout('JUGGERNAUT on Level 1!', '#ff3b3b'); G.tension = 1; shake(0.5); }
+      if (!s.jug && G.humans.some(h => h.pos.y > 4)) { s.jug = true; const j = spawnZombie('juggernaut', -14, -63, { y: M.FH }); G.boss = j; sfx('roar_long', 1); callout('JUGGERNAUT on Level 1!', '#ff3b3b'); G.tension = 1; shake(0.5); }
     }
     if (s.phase === 3) {
       s.finT -= dt; s.waveT -= dt; G.obj = V3(0, M.FH * 2, -62);
@@ -1975,7 +1988,7 @@ const STAGE2 = {
     const onPad = o => o.pos.y > M.ROOF - 0.5 && dist2h(o.pos, { x: 0, z: -61 }) < 64;
     const living = survivors.filter(o => !o.dead);
     if (living.length && living.every(o => onPad(o) && !o.incap)) victory();
-    else if (onPad(player)) { survivors.forEach(o => { if (!o.dead && !o.isPlayer && !o.incap && !onPad(o) && dist2(o.pos, player.pos) > 25) { o.pos.set(rand(-3, 3), M.ROOF, -61 + rand(-2, 2)); o.vel.set(0, 0, 0); o.escPath = null; } }); $('objective').textContent = 'Waiting for teammates… (revive anyone down)'; }
+    else if (onPad(player)) { survivors.forEach(o => { if (!o.dead && !o.human && !o.incap && !onPad(o) && dist2(o.pos, player.pos) > 25) { o.pos.set(rand(-3, 3), M.ROOF, -61 + rand(-2, 2)); o.vel.set(0, 0, 0); o.escPath = null; } }); $('objective').textContent = 'Waiting for teammates… (revive anyone down)'; }
   },
   begin(cp) {
     const s = G.s2; const FH = M.FH;
@@ -2042,7 +2055,7 @@ function startFinale() {
   sfx('roar_long', 1, 0.7); shake(0.8); callout('FINALE: Destroy THE ABOMINATION to unlock the safe room!', '#ff3b3b'); $('objective').textContent = 'FINALE — kill The Abomination!';
 }
 function onFinalBossDead() {
-  endDoor.col.disabled = true; openDoor(endDoor, 1); sfx('door', 1); callout('The safe room is open! Get everyone inside!', '#8dff9e'); $('objective').textContent = 'Get to the safe room!';
+  endDoor.col.disabled = true; openDoor(endDoor, 1); sfx('door', 1); netEv({ e: 'door', w: 'end' }); callout('The safe room is open! Get everyone inside!', '#8dff9e'); $('objective').textContent = 'Get to the safe room!';
 }
 
 // ============================================================
@@ -2202,11 +2215,11 @@ const barrels = [];
 function addProp(id, x, z, rotY = 0, y = 0) { const holder = new THREE.Group(); holder.position.set(x, y, z); holder.rotation.y = rotY; worldGroup.add(holder); itemProto(id).then(p => { if (p) holder.add(p.clone(true)); }); return holder; }
 function addBarrel(kind, x, z, y = 0) {
   const b = { kind, pos: new THREE.Vector3(x, y, z), hp: kind === 'propane' ? 30 : 20, r: kind === 'propane' ? 0.32 : 0.28, h: kind === 'propane' ? 0.75 : 0.6 };
-  b.obj = addProp(kind === 'propane' ? 'p_propane' : 'p_jerrycan', x, z, Math.random() * 6, y); barrels.push(b); return b;
+  b.obj = addProp(kind === 'propane' ? 'p_propane' : 'p_jerrycan', x, z, Math.random() * 6, y); b.bid = ++G.barSeq; barrels.push(b); return b;
 }
 function rayBarrel(o, d, b) { const px = o.x - b.pos.x, pz = o.z - b.pos.z; const a = d.x * d.x + d.z * d.z; const bb = 2 * (px * d.x + pz * d.z), c = px * px + pz * pz - b.r * b.r; const disc = bb * bb - 4 * a * c; if (disc < 0 || a < 1e-8) return null; const t = (-bb - Math.sqrt(disc)) / (2 * a); if (t < 0) return null; const y = o.y + d.y * t - b.pos.y; return y >= 0 && y <= b.h ? t : null; }
 function blowBarrel(b, src) {
-  if (b.dead) return; b.dead = true; worldGroup.remove(b.obj); barrels.splice(barrels.indexOf(b), 1);
+  if (b.dead || isClient()) return; netEv({ e: 'barrel', bid: b.bid }); b.dead = true; worldGroup.remove(b.obj); barrels.splice(barrels.indexOf(b), 1);
   if (b.kind === 'propane') explode(b.pos.x, 0.4, b.pos.z, 6.5, 800, src);
   else { addHazard('fire', b.pos.x, b.pos.z, 4.2, 12, src, b.pos.y); FX.explosionFX(new THREE.Vector3(b.pos.x, b.pos.y + 0.3, b.pos.z), 3); sfx('fire', 1); sfx('explosion', 0.5, 1.4); expLight.position.set(b.pos.x, 1.5, b.pos.z); expLight.intensity = 50; }
   callout(b.kind === 'propane' ? 'Propane tank exploded!' : 'Gas can ignited!', '#ffb24d');
@@ -2250,7 +2263,8 @@ function damageIndicator(src) {
   const el = $('dmgdir'); el.style.transform = `rotate(${-ang}rad)`; el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0, 500);
 }
 const calloutQ = [];
-function callout(text, color = '#fff') { const el = document.createElement('div'); el.className = 'callout'; el.textContent = text; el.style.color = color; $('callouts').prepend(el); setTimeout(() => el.remove(), 4000); while ($('callouts').children.length > 5) $('callouts').lastChild.remove(); }
+function callout(text, color = '#fff', fromNet = false) {
+  if (isClient() && !fromNet) return; netEv({ e: 'call', txt: text, c: color }); const el = document.createElement('div'); el.className = 'callout'; el.textContent = text; el.style.color = color; $('callouts').prepend(el); setTimeout(() => el.remove(), 4000); while ($('callouts').children.length > 5) $('callouts').lastChild.remove(); }
 let toastT = null; function toast(t) { const el = $('toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => el.style.opacity = 0, 1800); }
 function buildTeamHUD() {
   const box = $('team'); box.innerHTML = '';
@@ -2305,17 +2319,19 @@ function updateHUD(dt) {
 // ============================================================
 //  GAME FLOW
 // ============================================================
-function newGame(charIdx, diff, checkpoint = 0, stage = 1, carry = null) {
+function newGame(charIdx, diff, checkpoint = 0, stage = 1, carry = null, seed = null) {
   STG = STAGES[stage] || STAGE1; resetNav(); gridN = -1;
   // reset
   [...worldGroup.children].forEach(c => worldGroup.remove(c)); colliders.length = 0; interactables.length = 0; doorAnims.length = 0; ANIMS.length = 0; barrels.length = 0; FX.clearFX(); fireLights.forEach(l => { l.intensity = 0; l.userData.busy = null; }); vm.key = null;
   survivors.length = 0; zombies.length = 0; pickups.length = 0; projectiles.length = 0; hazards.length = 0; particles.length = 0; tracers.length = 0;
   G = { stage: STG.id, obj: null, scope: false, running: true, paused: false, diff, time: 0, kills: 0, intensity: 0, relax: 0, mobT: 40, specT: 35, mobQueue: 0, crescendo: 0, crescT: 0, tension: 0, zoom: false, progress: 0, checkpoint, charIdx, wailerNear: 0, startT: performance.now() };
-  STG.build(); gridN = -1; STG.loot(); STG.wanderers();
-  STG.begin(checkpoint);
+  const rnd0 = Math.random; if (seed != null) Math.random = mulberry32(seed);
+  G.pickSeq = 0; G.zSeq = 0; G.barSeq = 0;
+  try { STG.build(); gridN = -1; STG.loot(); if (!isClient()) STG.wanderers(); STG.begin(checkpoint); } finally { Math.random = rnd0; }
   if (carry && !checkpoint) applyCarry(carry);
   survivors.forEach(s => { s.yaw = STG.startYaw || 0; s.pos.y = groundAt(s.pos.x, s.pos.z, s.pos.y + 0.6); });
   buildTeamHUD(); updateViewmodel(); toastStage();
+  if (NET.mode) netAfterNewGame();
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('over').style.display = 'none';
   camera.fov = 72; camera.updateProjectionMatrix(); $('scope').style.display = 'none'; $('vm').style.visibility = 'visible';
   initAudio(); setMix({ master: SET.master, sfx: SET.sfx, music: SET.music }); startAmbience();
@@ -2347,20 +2363,23 @@ function applySettings(k) { sens = SET.look; if (['master', 'sfx', 'music'].incl
 function openSettings() { $('settings').style.display = 'flex'; if (G && G.running && !G.over && !G.won) { settingsWasPaused = G.paused; G.paused = true; $('pause').style.display = 'none'; document.exitPointerLock?.(); } }
 function closeSettings() { $('settings').style.display = 'none'; if (G && G.running && !G.over && !G.won) { if (settingsWasPaused) $('pause').style.display = 'flex'; else { G.paused = false; if (!isTouch) renderer.domElement.requestPointerLock?.(); } } }
 function togglePause(force) {
-  if (!G || G.over || G.won) return; G.paused = force === true ? true : !G.paused; $('pause').style.display = G.paused ? 'flex' : 'none';
+  if (!G || G.over || G.won) return;
+  if (NET.mode && G.netLive) { const show = force === true ? true : $('pause').style.display !== 'flex'; $('pause').style.display = show ? 'flex' : 'none'; if (!show && !isTouch) renderer.domElement.requestPointerLock?.(); return; } G.paused = force === true ? true : !G.paused; $('pause').style.display = G.paused ? 'flex' : 'none';
   if (!G.paused && !isTouch) renderer.domElement.requestPointerLock?.();
 }
 function gameOver() {
-  if (G.over || G.won) return; G.over = true; document.exitPointerLock?.();
+  if (G.over || G.won || isClient()) return; G.over = true; document.exitPointerLock?.();
   $('over').style.display = 'flex'; $('overTitle').textContent = 'ALL SURVIVORS DOWN'; $('overTitle').style.color = '#ff5050';
   $('overStats').innerHTML = statsHTML(); $('btnCheckpoint').style.display = G.checkpoint ? 'inline-block' : 'none'; $('btnNext').style.display = 'none';
+  if (isHost()) netHostEnd(false);
 }
 function victory() {
-  G.won = true; document.exitPointerLock?.(); sfx('win', 1); sfx('door', 1);
+  if (isClient() || G.won) return; G.won = true; document.exitPointerLock?.(); sfx('win', 1); sfx('door', 1);
   $('over').style.display = 'flex'; $('overTitle').textContent = STG.winText || 'SAFE ROOM REACHED — YOU SURVIVED!'; $('overTitle').style.color = '#8dff9e';
   $('overStats').innerHTML = statsHTML(); $('btnCheckpoint').style.display = 'none';
   CARRY = survivors.map(s => ({ primary: s.inv.primary?.id, secondary: s.inv.secondary?.id, medkit: s.inv.medkit, pills: s.inv.pills, throwable: s.inv.throwable }));
   $('btnNext').style.display = STAGES[G.stage + 1] ? 'inline-block' : 'none'; if (STAGES[G.stage + 1]) $('btnNext').textContent = `▶ Continue: Stage ${G.stage + 1} — ${STAGES[G.stage + 1].name}`;
+  if (isHost()) netHostEnd(true);
 }
 function statsHTML() {
   const t = (performance.now() - G.startT) / 1000; const p = player.stats;
@@ -2372,6 +2391,22 @@ function statsHTML() {
 //  MAIN LOOP
 // ============================================================
 let last = performance.now(); let frameCount = 0;
+function survivorVisual(s, dt) {
+    const v = s.vis; v.root.position.copy(s.dead && s.body ? s.body.pos : s.pos);
+    v.mesh.rotation.y = Math.atan2(camera.position.x - v.root.position.x, camera.position.z - v.root.position.z);
+    v.mesh.rotation.x = s.incap || s.dead ? -1.35 : s.pinnedBy ? -0.5 : 0;
+    v.mesh.position.y = (s.incap || s.dead) ? 0.15 : Math.abs(Math.sin(G.time * 10 + survivors.indexOf(s))) * Math.min(1, s.vel.length() / 6) * 0.08;
+    v.mat.color.setScalar(s.dead ? 0.35 : 1); s.tag.visible = !s.isPlayer; s.tag.material.color.set(s.incap ? 0xff6060 : s.pinnedBy ? 0xff9de0 : 0xffffff);
+    if (s.rig && !s.isPlayer) { const _a = performance.now(); animateSurvivor(s, dt); if (G.perf) G.perf.anim = (G.perf.anim || 0) + performance.now() - _a; }
+}
+function zombieVisual(z, i, dt) {
+    const v = z.vis; v.root.position.copy(z.pos);
+    v.mesh.rotation.y = Math.atan2(camera.position.x - z.pos.x, camera.position.z - z.pos.z);
+    if (!z.dead) { const sp = z.vel.length(); v.mesh.rotation.z = Math.sin(z.t * (z.d.common ? 9 : 6)) * Math.min(1, sp / 4) * 0.12 + (z.stun > 0 ? 0.3 : 0); v.mesh.position.y = Math.abs(Math.sin(z.t * 9)) * Math.min(1, sp / 5) * 0.09; v.mesh.rotation.x = z.ab.leaping ? -0.6 : 0; v.mesh.scale.y = z.crouch && z.type === 'pouncer' ? 0.8 : (z.type === 'wailer' && z.state === 'idle' ? 0.75 : 1); }
+    const near = dist2(z.pos, camera.position) < GLB_LOD * GLB_LOD;
+    if (near && !z.glbState && G.glbLoads < 2) { G.glbLoads++; upgradeToGLB(z, z.glbId, z.d.h); }
+    if (z.glb) { z.glb.visible = near; v.mesh.visible = !near; if (near && (z.d.boss || z.d.special || ((G.frameNo + i) & 1) === 0 || dist2(z.pos, camera.position) < 400)) { const _a = performance.now(); animateZombie(z, z.d.boss || z.d.special || dist2(z.pos, camera.position) < 400 ? dt : dt * 2); if (G.perf) G.perf.anim = (G.perf.anim || 0) + performance.now() - _a; } }
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if ((frameCount = (frameCount + 1) % 20) === 0) fitRenderer();
@@ -2379,21 +2414,18 @@ function frame(now) {
   if (!G || !G.running) { renderer.clear(); renderer.render(scene, camera); return; }
   if (G.paused || G.over || G.won) { renderer.clear(); renderer.render(scene, camera); if (vm.ready && !G.scope) { renderer.clearDepth(); renderer.render(vmScene, vmCam); } return; }
   G.time += dt; const _t0 = performance.now();
+  if (isClient()) clientFrame(dt); else {
   updatePlayer(dt);
+  G.humans = survivors.filter(s => s.human && !s.dead);
   for (const s of survivors) {
-    if (!s.isPlayer) { const _b = performance.now(); updateBot(s, dt); if (G.perf) G.perf.bot = (G.perf.bot || 0) + performance.now() - _b; }
+    if (s.remote) updateRemote(s, dt);
+    else if (!s.isPlayer) { const _b = performance.now(); updateBot(s, dt); if (G.perf) G.perf.bot = (G.perf.bot || 0) + performance.now() - _b; }
     if (s.temp > 0 && !s.incap) s.temp = Math.max(0, s.temp - 0.27 * dt);
     if (s.incap && !s.pinnedBy) { s.incapHp -= dt * 1.0; if (s.incapHp <= 0) die(s); }
     if (s.adren > 0) s.adren -= dt;
     if (s.pinnedBy && !s.isPlayer) { s.vel.set(0, 0, 0); }
-    if (!s.isPlayer && !s.pinnedBy && s.vel.lengthSq() < 0.01 && !s.onGround) moveBody(s, dt, 0.4);
-    // visuals
-    const v = s.vis; v.root.position.copy(s.dead && s.body ? s.body.pos : s.pos);
-    v.mesh.rotation.y = Math.atan2(camera.position.x - v.root.position.x, camera.position.z - v.root.position.z);
-    v.mesh.rotation.x = s.incap || s.dead ? -1.35 : s.pinnedBy ? -0.5 : 0;
-    v.mesh.position.y = (s.incap || s.dead) ? 0.15 : Math.abs(Math.sin(G.time * 10 + survivors.indexOf(s))) * Math.min(1, s.vel.length() / 6) * 0.08;
-    v.mat.color.setScalar(s.dead ? 0.35 : 1); s.tag.visible = !s.isPlayer; s.tag.material.color.set(s.incap ? 0xff6060 : s.pinnedBy ? 0xff9de0 : 0xffffff);
-    if (s.rig && !s.isPlayer) { const _a = performance.now(); animateSurvivor(s, dt); if (G.perf) G.perf.anim = (G.perf.anim || 0) + performance.now() - _a; }
+    if (!s.isPlayer && !s.remote && !s.pinnedBy && s.vel.lengthSq() < 0.01 && !s.onGround) moveBody(s, dt, 0.4);
+    survivorVisual(s, dt);
   }
   // free pins whose attacker died
   for (const s of survivors) if (s.pinnedBy && (s.pinnedBy.dead || s.pinnedBy.stun > 0)) { releasePin(s.pinnedBy); }
@@ -2401,28 +2433,316 @@ function frame(now) {
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     // distance culling of idle zombies far away
-    if (z.state === 'idle' && !z.dead && dist2(z.pos, player.pos) > 3600 && z.type !== 'wailer') { z.vis.root.visible = false; continue; }
+    if (z.state === 'idle' && !z.dead && z.type !== 'wailer' && G.humans.every(h => dist2(z.pos, h.pos) > 3600)) { z.vis.root.visible = false; continue; }
     z.vis.root.visible = true;
     if (updateZombie(z, dt)) { worldGroup.remove(z.vis.root); if (z.tongue) worldGroup.remove(z.tongue); z.removed = true; zombies.splice(i, 1); continue; }
-    const v = z.vis; v.root.position.copy(z.pos);
-    v.mesh.rotation.y = Math.atan2(camera.position.x - z.pos.x, camera.position.z - z.pos.z);
-    if (!z.dead) { const sp = z.vel.length(); v.mesh.rotation.z = Math.sin(z.t * (z.d.common ? 9 : 6)) * Math.min(1, sp / 4) * 0.12 + (z.stun > 0 ? 0.3 : 0); v.mesh.position.y = Math.abs(Math.sin(z.t * 9)) * Math.min(1, sp / 5) * 0.09; v.mesh.rotation.x = z.ab.leaping ? -0.6 : 0; v.mesh.scale.y = z.crouch && z.type === 'pouncer' ? 0.8 : (z.type === 'wailer' && z.state === 'idle' ? 0.75 : 1); }
-    const near = dist2(z.pos, camera.position) < GLB_LOD * GLB_LOD;
-    if (near && !z.glbState && G.glbLoads < 2) { G.glbLoads++; upgradeToGLB(z, z.glbId, z.d.h); }
-    if (z.glb) { z.glb.visible = near; v.mesh.visible = !near; if (near && (z.d.boss || z.d.special || ((G.frameNo + i) & 1) === 0 || dist2(z.pos, camera.position) < 400)) { const _a = performance.now(); animateZombie(z, z.d.boss || z.d.special || dist2(z.pos, camera.position) < 400 ? dt : dt * 2); if (G.perf) G.perf.anim = (G.perf.anim || 0) + performance.now() - _a; } }
+    zombieVisual(z, i, dt);
   }
   updateProjectiles(dt); updateHazards(dt); updateFX(dt); updateDirector(dt); for (let i = 0; i < ANIMS.length; i++) ANIMS[i](dt);
+  if (isHost()) netHostTick(dt);
+  }
   // pickups bob
   for (const p of pickups) { p.spr.position.y = p.baseY + Math.sin(G.time * 2 + p.pos.x) * 0.06; if (p.model) { p.model.rotation.y += dt * 0.9; p.model.position.y = p.pos.y + (p.kind === 'weapon' ? 0.75 : 0.22) + Math.sin(G.time * 2 + p.pos.x) * 0.05; } p.ring.material.opacity = 0.35 + Math.sin(G.time * 3) * 0.2; }
   // win check
-  STG.winCheck();
+  if (!isClient()) STG.winCheck();
   for (const d of doorAnims) { d.open += (d.target - d.open) * Math.min(1, dt * 2.5); d.pivot.rotation.y = d.open; }
   FX.updateFX(dt);
   updateHUD(dt);
-  const _t1 = performance.now(); renderer.clear(); renderer.render(scene, camera);
-  if (vm.ready && !G.scope && !player.dead) { renderer.clearDepth(); renderer.render(vmScene, vmCam); }
+  const _t1 = performance.now(); if (!NO_RENDER) { renderer.clear(); renderer.render(scene, camera);
+  if (vm.ready && !G.scope && !player.dead) { renderer.clearDepth(); renderer.render(vmScene, vmCam); } }
   const _t2 = performance.now();
   G.perf = G.perf || { upd: 0, ren: 0, n: 0 }; G.perf.upd += _t1 - _t0; G.perf.ren += _t2 - _t1; G.perf.n++;
+}
+
+// ============================================================
+//  ONLINE CO-OP — PeerJS (WebRTC) peer-to-peer, host-authoritative
+//  host: runs the whole simulation (zombies, AI director, damage, pickups)
+//  clients: predict their own movement locally, send inputs; render the world from host snapshots
+// ============================================================
+const NET = { mode: null, peer: null, conns: new Map(), host: null, myId: null, code: '', lobby: [], started: false, snapT: 0, inT: 0, ev: [], zmap: new Map(), lock: {}, ctr: { fire: 0, use: 0, shove: 0, reload: 0, heal: 0 }, lastSnap: 0, assign: null, names: {} };
+const isHost = () => NET.mode === 'host', isClient = () => NET.mode === 'client';
+const ZT = Object.keys(INFECTED);
+const NET_SFX = new Set(['horde', 'roar', 'roar_long', 'door', 'alarm', 'screech', 'laugh', 'spit', 'vomit', 'tongue', 'cry', 'fire']);
+const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
+const NET_TEST = /[?&]nettest/.test(location.search), NO_RENDER = /[?&]norender/.test(location.search);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function netEv(e) { if (isHost() && G && G.netLive) NET.ev.push(e); }
+
+// ---- transport: real PeerJS, or a BroadcastChannel fake for local testing (?nettest) ----
+function fakePeer(id) {
+  id = id || 'p' + Math.random().toString(36).slice(2, 8);
+  const bc = new BroadcastChannel('dc-net-test'), h = {}, conns = new Map();
+  const mk = (other, meta) => { const ch = {}; const c = { peer: other, metadata: meta, open: false, on(ev, f) { ch[ev] = f; if (ev === 'open' && c.open) setTimeout(f, 0); }, send(d) { bc.postMessage({ t: 'data', from: id, to: other, d }); }, close() { bc.postMessage({ t: 'close', from: id, to: other }); ch.close && ch.close(); }, _ch: ch }; return c; };
+  const peer = { id, on(ev, f) { h[ev] = f; }, connect(to, o) { const c = mk(to, o && o.metadata); conns.set(to, c); bc.postMessage({ t: 'conn', from: id, to, meta: o && o.metadata }); return c; }, destroy() { bc.close(); } };
+  bc.onmessage = e => { const m = e.data; if (m.to !== id) return;
+    if (m.t === 'conn') { const c = mk(m.from, m.meta); conns.set(m.from, c); c.open = true; h.connection && h.connection(c); bc.postMessage({ t: 'ack', from: id, to: m.from }); }
+    else if (m.t === 'ack') { const c = conns.get(m.from); if (c) { c.open = true; c._ch.open && c._ch.open(); } }
+    else if (m.t === 'data') { const c = conns.get(m.from); c && c._ch.data && c._ch.data(m.d); }
+    else if (m.t === 'close') { const c = conns.get(m.from); c && c._ch.close && c._ch.close(); conns.delete(m.from); } };
+  setTimeout(() => h.open && h.open(id), 20); return peer;
+}
+const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] };
+function mkPeer(id) { return NET_TEST ? fakePeer(id) : (id ? new Peer(id, { config: ICE, debug: 0 }) : new Peer({ config: ICE, debug: 0 })); }
+const connect = code => NET.peer.connect('dcls-' + code, { reliable: true, serialization: 'json', metadata: { name: netName(), char: menuChar() } });
+
+// ---- lobby ----
+function netName() { let n = ($('netName').value || '').trim().slice(0, 12); if (!n) n = 'Player' + ((Math.random() * 90 + 10) | 0); try { localStorage.setItem('dc_name', n); } catch (e) { } return n; }
+let menuChar = () => 0;
+function lobbyStatus(t, err) { $('lobbyStatus').textContent = t; $('lobbyStatus').style.color = err ? '#ff7070' : '#cfc8e0'; }
+function freeChar(want) { const used = new Set(NET.lobby.map(x => x.char)); if (want != null && !used.has(want)) return want; for (let i = 0; i < 4; i++) if (!used.has(i)) return i; return -1; }
+function renderLobby() {
+  $('lobby').style.display = 'flex'; $('lobbyCode').textContent = NET.code || '····';
+  $('lobbyList').innerHTML = NET.lobby.map(p => { const d = SURVIVORS[p.char] || SURVIVORS[0]; return `<div class="lp"><img src="assets/sprites/${d.sprite}.png"><b style="color:${d.color}">${d.name}</b><span>${p.name}${p.id === NET.myId ? ' (you)' : ''}${p.id === 'host' ? ' ★' : ''}</span></div>`; }).join('') + (NET.lobby.length < 4 ? `<div class="lp empty">${4 - NET.lobby.length} slot(s) left — bots fill empty slots</div>` : '');
+  $('lobbyPick').innerHTML = SURVIVORS.map((d, i) => { const me = NET.lobby.find(p => p.id === NET.myId); const taken = NET.lobby.some(p => p.char === i && p !== me); return `<button class="lpick${me && me.char === i ? ' sel' : ''}" data-i="${i}" ${taken ? 'disabled' : ''}><img src="assets/sprites/${d.sprite}.png">${d.name}</button>`; }).join('');
+  $('lobbyPick').querySelectorAll('button').forEach(b => b.onclick = () => { const i = +b.dataset.i; if (isHost()) { const me = NET.lobby.find(p => p.id === 'host'); me.char = i; netBroadcastLobby(); } else NET.host && NET.host.send({ t: 'pick', char: i }); });
+  $('lobbyStart').style.display = isHost() ? 'inline-block' : 'none';
+  $('lobbyWait').style.display = isHost() ? 'none' : 'block';
+}
+function netBroadcastLobby() { const list = NET.lobby.map(p => ({ id: p.id, name: p.name, char: p.char })); for (const c of NET.conns.values()) c.send({ t: 'lobby', list, you: c.peer }); renderLobby(); }
+function netHost() {
+  if (NET.peer) return; const code = Array.from({ length: 4 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ'[(Math.random() * 23) | 0]).join('');
+  NET.mode = 'host'; NET.code = code; NET.myId = 'host'; NET.lobby = [{ id: 'host', name: netName(), char: menuChar() }];
+  lobbyStatus('Creating room…'); renderLobby();
+  NET.peer = mkPeer('dcls-' + code);
+  NET.peer.on('open', () => { lobbyStatus('Room ready — tell your friends the code!'); renderLobby(); });
+  NET.peer.on('disconnected', () => { try { NET.peer.reconnect(); } catch (e) { } });
+  NET.peer.on('error', e => { if (e.type === 'unavailable-id') { NET.peer.destroy(); NET.peer = null; NET.mode = null; netHost(); } else lobbyStatus('Network error: ' + (e.type || e.message || e), true); });
+  NET.peer.on('connection', c => {
+    c.on('open', () => {
+      if (NET.conns.has(c.peer)) return;
+      if (NET.started) { c.send({ t: 'refuse', msg: 'That game has already started — ask the host to restart.' }); setTimeout(() => c.close(), 400); return; }
+      if (NET.lobby.length >= 4) { c.send({ t: 'refuse', msg: 'Room is full (4 players).' }); setTimeout(() => c.close(), 400); return; }
+      const m = c.metadata || {}; NET.conns.set(c.peer, c); NET.lobby.push({ id: c.peer, name: String(m.name || 'Friend').slice(0, 12), char: freeChar(m.char) });
+      sfx('ui', 0.6); lobbyStatus(`${m.name || 'A friend'} joined!`); netBroadcastLobby();
+    });
+    c.on('data', d => netHostRecv(c.peer, d)); c.on('close', () => netHostDrop(c.peer)); c.on('error', () => netHostDrop(c.peer));
+  });
+}
+function netJoin(code) {
+  code = (code || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4); if (code.length !== 4) { lobbyStatus('Enter the 4-letter room code', true); $('lobby').style.display = 'flex'; return; }
+  if (NET.peer) { try { NET.peer.destroy(); } catch (e) { } }
+  NET.mode = 'client'; NET.code = code; NET.lobby = []; lobbyStatus('Connecting to room ' + code + '…'); renderLobby();
+  NET.peer = mkPeer();
+  NET.peer.on('open', id => { NET.myId = id; const c = connect(code); NET.host = c;
+    const to = setTimeout(() => { if (!NET.lobby.length) lobbyStatus('Could not reach room ' + code + '. Check the code — or try the same Wi-Fi.', true); }, 12000);
+    c.on('open', () => { lobbyStatus('Connected! Waiting for the host to start…'); });
+    c.on('data', d => { clearTimeout(to); netClientRecv(d); }); c.on('close', () => netLost()); c.on('error', () => netLost()); });
+  NET.peer.on('error', e => lobbyStatus(e.type === 'peer-unavailable' ? `Room ${code} not found.` : 'Network error: ' + (e.type || e), true));
+}
+window.addEventListener('pagehide', () => { try { if (isClient() && NET.host) NET.host.send({ t: 'bye' }); if (isHost()) for (const c of NET.conns.values()) c.close(); } catch (e) { } });
+function netLeave() { try { if (isClient() && NET.host) NET.host.send({ t: 'bye' }); } catch (e) { } try { NET.peer && NET.peer.destroy(); } catch (e) { } location.reload(); }
+function netLost() { if (!NET.mode) return; if (G && G.running) { G.over = true; $('over').style.display = 'flex'; $('overTitle').textContent = 'HOST LEFT THE GAME'; $('overTitle').style.color = '#ff9a3a'; $('overStats').innerHTML = ''; ['btnRetry', 'btnNext', 'btnCheckpoint'].forEach(b => $(b).style.display = 'none'); $('netWait').style.display = 'none'; } else lobbyStatus('Disconnected from host.', true); }
+
+// ---- starting a game (host decides seed/stage/difficulty/characters) ----
+function netStartGame(stage, diff, cp = 0, carry = null) {
+  const assign = {}, names = {}; NET.lobby.forEach(p => { assign[p.id] = p.char; names[p.char] = p.name; });
+  const m = { t: 'start', seed: (Math.random() * 2 ** 31) | 0, stage, diff, cp, carry, assign, names };
+  for (const c of NET.conns.values()) c.send(m); netLaunch(m);
+}
+function netLaunch(m) {
+  NET.started = true; NET.assign = m.assign; NET.names = m.names; NET.zmap.clear(); NET.ev.length = 0; NET.lock = {};
+  $('lobby').style.display = 'none'; $('over').style.display = 'none'; initAudio(); if (isTouch) setupTouchOnce();
+  newGame(m.assign[NET.myId], m.diff, m.cp, m.stage, m.carry, m.seed);
+}
+function netAfterNewGame() {
+  G.netLive = true; NET.snapT = 0; NET.inT = 0;
+  for (const [id, ch] of Object.entries(NET.assign)) { const s = survivors[ch]; if (!s) continue; s.netName = NET.names[ch]; if (s === player) continue; if (isHost()) { s.remote = id; s.human = true; s.net = null; } }
+  if (isClient()) survivors.forEach(s => { if (s !== player) s.proxy = true; });
+  survivors.forEach(s => { if (s.netName && !s.isPlayer) retag(s, `${s.name} · ${s.netName}`); });
+  buildTeamHUD(); $('netBadge').style.display = 'block'; $('netBadge').textContent = (isHost() ? 'HOST · ' : 'ONLINE · ') + 'Room ' + NET.code;
+}
+function retag(s, text) { s.tag.material.map = canvasTex(320, 64, (g, w, h) => { g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(text, w / 2, 44); g.fillStyle = s.def.color; g.fillText(text, w / 2, 44); }); s.tag.scale.set(1.5, 0.3, 1); s.tag.material.needsUpdate = true; }
+
+// ================= HOST SIDE =================
+function netHostRecv(id, d) {
+  if (d.t === 'pick' && !NET.started) { const e = NET.lobby.find(x => x.id === id); if (e && !NET.lobby.some(x => x !== e && x.char === d.char)) { e.char = d.char; netBroadcastLobby(); } }
+  else if (d.t === 'bye') netHostDrop(id);
+  else if (d.t === 'in' && G && G.netLive) { const s = survivors.find(x => x.remote === id); if (s) { s.net = d; s.netT = G.time; s.netRT = performance.now(); } }
+}
+function netHostDrop(id) {
+  if (!NET.conns.has(id)) return; NET.conns.delete(id);
+  const i = NET.lobby.findIndex(x => x.id === id); const name = i >= 0 ? NET.lobby[i].name : 'A player'; if (i >= 0) NET.lobby.splice(i, 1);
+  if (!NET.started) { netBroadcastLobby(); return; }
+  const s = survivors.find(x => x.remote === id); if (s && G && G.running) { s.remote = null; s.human = false; s.net = null; s.netName = null; retag(s, s.name); callout(`${name} left — a bot took over ${s.name}`, '#ffd34d'); }
+}
+// a remote human's survivor, driven by their inputs (movement is theirs, everything else is simulated here)
+function updateRemote(s, dt) {
+  const I = s.net; if (!I || s.dead) return;
+  if (!s.pinnedBy && !s.incap) { _nv.set(I.x, I.y, I.z); if (s.pos.distanceToSquared(_nv) > 9) s.pos.copy(_nv); else s.pos.lerp(_nv, Math.min(1, dt * 18)); s.vel.set(I.vx, 0, I.vz); s.onGround = !!I.g; }
+  else s.vel.set(0, 0, 0);
+  s.yaw = I.yaw; s.pitch = I.pitch; s.zoomNet = !!I.zm;
+  if (I.slot && s.inv[I.slot] && s.slot !== I.slot && !s.incap) { if (s.healTarget) cancelHeal(s); s.lastSlot = s.slot; s.slot = I.slot; s.reloadT = 0; s.healT = 0; s.fireCd = Math.max(s.fireCd, 0.3); }
+  const first = I.fn !== s.nFire; s.nFire = I.fn;
+  const pinned = !!s.pinnedBy;
+  if (s.incap) { if ((I.f || first) && s.inv.secondary && !WEAPONS[s.inv.secondary.id].melee) { s.slot = 'secondary'; useWeapon(s, dt, true, first); } }
+  else if (!pinned) useWeapon(s, dt, !!I.f || first, first);
+  if (I.sn !== s.nShove) { if (s.nShove !== undefined && !s.incap && !pinned) shove(s); s.nShove = I.sn; }
+  if (I.rn !== s.nReload) { if (s.nReload !== undefined) startReload(s); s.nReload = I.rn; }
+  s.shoveCd -= dt; s.shoveFatigue = Math.max(0, s.shoveFatigue - dt * 0.8);
+  const usePress = I.un !== s.nUse; s.nUse = I.un; const healTap = I.hn !== s.nHeal && s.nHeal !== undefined; s.nHeal = I.hn;
+  const use = (!!I.u || usePress) && !s.incap && !pinned;
+  handleUse(s, dt, use, usePress && use, healTap && !s.incap && !pinned);
+}
+const _nv = new THREE.Vector3();
+function invPack(s) { const it = x => x ? [x.id, x.mag ?? 0, x.reserve ?? 0, x.fuel ?? 0] : 0; return { p: it(s.inv.primary), s: it(s.inv.secondary), t: s.inv.throwable || 0, m: s.inv.medkit || 0, pl: s.inv.pills || 0, up: s.upgrade || 0, ua: s.upgradeAmmo || 0 }; }
+function zFlags(z) { return (z.dead ? 1 : 0) | (z.state === 'idle' ? 2 : 0) | (G.time - (z.atkT || -9) < 0.4 ? 4 : 0) | (z.climb ? 8 : 0) | (z.ab.leaping ? 16 : 0) | (z.pinning ? 32 : 0) | ((z.ab.charging || (z.ab.act && z.ab.act.kind === 'charge')) ? 64 : 0) | (z.stun > 0 ? 128 : 0) | (z.burn > 0 ? 256 : 0) | (z.flash > 0 ? 512 : 0); }
+function zSpecial(z) { if (z.type === 'juggernaut' && z.ab.throwT > 0) return [1, r2(1 - z.ab.throwT / 1.0)]; if (z.type === 'abomination' && z.ab.act) { const a = z.ab.act; const k = a.kind === 'slam' ? 2 : a.kind === 'throw' ? 1 : a.kind === 'summon' ? 3 : 0; return [k, r2(a.kind === 'slam' ? a.t / 1.3 : a.t / 0.9)]; } return [0, 0]; }
+function netHostTick(dt) {
+  if (!G.netLive || !NET.conns.size) { NET.ev.length = 0; return; }
+  for (const s of survivors) if (s.remote && s.netRT !== undefined && performance.now() - s.netRT > 10000) { const id = s.remote; try { NET.conns.get(id)?.close(); } catch (e) { } netHostDrop(id); }
+  NET.snapT -= dt; if (NET.snapT > 0) return; NET.snapT = 1 / 15;
+  const sv = survivors.map(s => [r2(s.pos.x), r2(s.pos.y), r2(s.pos.z), r3(s.yaw), r3(s.pitch), Math.round(s.hp), Math.round(s.temp),
+    (s.incap ? 1 : 0) | (s.dead ? 2 : 0) | (s.pinnedBy ? 4 : 0) | (s.beingHealed ? 8 : 0) | (s.reloadT > 0 ? 16 : 0) | (s.adren > 0 ? 32 : 0) | (s.biled > 0 ? 64 : 0),
+    s.slot, s.inv.primary ? s.inv.primary.id : 0, s.inv.secondary ? s.inv.secondary.id : 0, s.shotN || 0, s.shoveN || 0, s.healTarget ? survivors.indexOf(s.healTarget) : -1, r2(s.healT || 0), Math.round(s.incapHp || 0), s.incapCount || 0, r2(s.vel.x), r2(s.vel.z),
+    s.pinnedBy && s.pinnedBy.nid ? s.pinnedBy.nid : 0, s.beingHealed ? survivors.indexOf(s.beingHealed) : -1]);
+  const s2 = G.s2;
+  const g = { o: $('objective').textContent, ob: G.obj ? [r2(G.obj.x), r2(G.obj.y), r2(G.obj.z)] : 0, b: G.boss && !G.boss.dead ? [G.boss.nid, Math.round(G.boss.hp), Math.round(G.boss.maxHp)] : 0,
+    it: interactables.map(i => i.done ? 1 : 0).join(''), k: G.kills, fin: G.finale ? 1 : 0, ch: G.checkpoint || 0, gate: typeof gate !== 'undefined' && gate && gate.open ? 1 : 0,
+    ph: s2 ? s2.phase : 0, sh: s2 ? s2.shutters.map(x => r2(x.prog)) : 0, ro: s2 && s2.roofOpen ? 1 : 0, ct: s2 && s2.chopper ? r2(s2.chopper.t) : -1 };
+  const pr = projectiles.map(p => [p.kind, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)]);
+  const ev = NET.ev.splice(0);
+  for (const [id, c] of NET.conns) {
+    const me = survivors.find(x => x.remote === id); const ctr = me ? me.pos : player.pos;
+    const zs = []; for (const z of zombies) { if (z.removed) continue; if (!z.d.boss && dist2(z.pos, ctr) > 5600) continue; const [sc, spv] = zSpecial(z);
+      zs.push([z.nid, ZT.indexOf(z.type), r2(z.pos.x), r2(z.pos.y), r2(z.pos.z), r2(z.vel.x), r2(z.vel.z), zFlags(z), z.target && z.target.def ? survivors.indexOf(z.target) : -1, sc, spv]); }
+    try { c.send({ t: 's', sv, g, z: zs, pr, ev, inv: me ? invPack(me) : 0, tm: r2(G.time) }); } catch (e) { }
+  }
+}
+function netHostEnd(won) { netEv({ e: 'end', won, title: $('overTitle').textContent, col: $('overTitle').style.color, stats: $('overStats').innerHTML, next: won && STAGES[G.stage + 1] ? 1 : 0 }); NET.snapT = 0; netHostTick(0); }
+
+// ================= CLIENT SIDE =================
+function netClientRecv(d) {
+  if (d.t === 'lobby') { NET.lobby = d.list; NET.myId = d.you; renderLobby(); }
+  else if (d.t === 'refuse') { lobbyStatus(d.msg, true); }
+  else if (d.t === 'start') netLaunch(d);
+  else if (d.t === 's' && G && G.netLive) netClientSnap(d);
+}
+function netClientSnap(m) {
+  NET.lastSnap = performance.now();
+  for (const e of m.ev) netClientEvent(e);
+  // zombies
+  for (const a of m.z) {
+    const [nid, ti, x, y, z, vx, vz, fl, tg, sc, spv] = a; let zb = NET.zmap.get(nid);
+    if (!zb) { if (fl & 1) continue; zb = spawnZombie(ZT[ti], x, z, { y, state: fl & 2 ? 'idle' : 'chase', quiet: true }); if (!zb) continue; zb.proxy = true; zb.nid = nid; zb.nt = new THREE.Vector3(x, y, z); NET.zmap.set(nid, zb); }
+    zb.nt.set(x, y, z); zb.vel.set(vx, 0, vz); zb.netSeen = G.time; zb.state = fl & 2 ? 'idle' : 'chase';
+    if (fl & 4 && G.time - (zb.atkT || -9) > 0.4) zb.atkT = G.time;
+    zb.climb = fl & 8 ? (zb.climb || {}) : null; zb.ab.leaping = !!(fl & 16); zb.pinning = fl & 32 ? (zb.pinning || {}) : null; zb.ab.charging = !!(fl & 64); zb.stun = fl & 128 ? 0.2 : 0; zb.burn = fl & 256 ? 0.2 : 0; if (fl & 512) zb.flash = 0.1;
+    zb.target = tg >= 0 ? survivors[tg] : null;
+    if (zb.type === 'juggernaut') zb.ab.throwT = sc === 1 ? (1 - spv) * 1.0 : 0;
+    if (zb.type === 'abomination') zb.ab.act = sc ? { kind: sc === 2 ? 'slam' : sc === 1 ? 'throw' : 'summon', t: spv * (sc === 2 ? 1.3 : 0.9) } : null;
+    if ((fl & 1) && !zb.dead) { zb.dead = true; zb.deathT = 0; releasePin(zb); if (dist2(zb.pos, player.pos) < 900) sfx('zdeath', 0.15 + (zb.d.special ? 0.3 : 0)); spawnPuff(new THREE.Vector3(zb.pos.x, zb.pos.y + zb.d.h * 0.5, zb.pos.z), zb.d.common ? 0x6a8a3a : 0x8a3a6a, 4); }
+  }
+  for (const [nid, zb] of NET.zmap) if (G.time - zb.netSeen > 1.0 && !zb.dead) { zb.removed = true; worldGroup.remove(zb.vis.root); zombies.splice(zombies.indexOf(zb), 1); NET.zmap.delete(nid); }
+  // survivors
+  m.sv.forEach((a, i) => { const s = survivors[i]; if (s) netApplySurv(s, a, s === player); });
+  if (m.inv) netApplyInv(m.inv);
+  // world state
+  const g = m.g; $('objective').textContent = g.o; G.obj = g.ob ? new THREE.Vector3(g.ob[0], g.ob[1], g.ob[2]) : null;
+  G.boss = g.b ? NET.zmap.get(g.b[0]) || null : null; if (G.boss) { G.boss.hp = g.b[1]; G.boss.maxHp = g.b[2]; }
+  interactables.forEach((it, i) => { const dn = g.it[i] === '1'; if (dn && !it.done && it.light) it.light.material.color.set(0x30ff60); it.done = dn; });
+  G.kills = g.k; G.finale = !!g.fin; G.checkpoint = g.ch;
+  if (g.gate && typeof gate !== 'undefined' && gate && !gate.open) openGate();
+  const s2 = G.s2; if (s2 && g.sh) {
+    s2.phase = g.ph; g.sh.forEach((p, i) => { const sh = s2.shutters[i]; if (!sh) return; sh.prog = p; sh.mesh.scale.y = Math.max(0.02, p); sh.col.disabled = p < 0.55; sh.lamp.material.color.set(p > 0.98 ? 0x30ff60 : p > 0.02 ? 0xffc030 : 0xff3030); });
+    if (s2.phase >= 3) s2.radioLamp.material.color.set(0x30ff60);
+    if (g.ro && !s2.roofOpen) { s2.roofOpen = true; s2.roofDoorCol.disabled = true; s2.roofDoorCol.mesh.visible = false; }
+    if (g.ct >= 0) { if (!s2.chopper) { s2.chopper = { g: mallProp('m_helicopter', 0, 40, -150, Math.PI, { h: 4.4, rot: -Math.PI / 2, lod: false, onGLB: (hd, inner, sz) => rotorFX(hd, sz) }, chopperModel), t: g.ct }; } s2.chopper.netT = g.ct; }
+  }
+  // projectiles (visual only)
+  netProjVisuals(m.pr);
+}
+const projPool = [];
+function netProjVisuals(pr) {
+  for (let i = 0; i < Math.max(pr.length, projPool.length); i++) {
+    let m = projPool[i]; const p = pr[i];
+    if (!p) { if (m) m.visible = false; continue; }
+    if (!m) { m = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshLambertMaterial({ color: 0x556b2f })); projPool.push(m); worldGroup.add(m); }
+    if (!m.parent) worldGroup.add(m);
+    m.visible = true; m.position.set(p[1], p[2], p[3]); const k = p[0]; m.scale.setScalar(k === 'rock' ? 4 : 1); m.material.color.set(k === 'rock' ? 0x7a6e66 : k === 'acid' ? 0x9cff3a : k === 'molotov' ? 0xff8a2a : k === 'pipebomb' ? 0xd03030 : 0x556b2f);
+    if (k === 'molotov' && Math.random() < 0.5) FX.flame(m.position.clone(), 0.5, 1);
+  }
+}
+function netApplySurv(s, a, me) {
+  const [x, y, z, yaw, pitch, hp, tmp, fl, slot, pid, sid, shotN, shoveN, ht, healT, incapHp, incapCount, vx, vz, pinNid, bhIdx] = a;
+  const prev = s.hp + s.temp, wasDead = s.dead, wasBiled = s.biled > 0;
+  s.hp = hp; s.temp = tmp; s.incap = !!(fl & 1); s.dead = !!(fl & 2); s.adren = fl & 32 ? 1 : 0; s.biled = fl & 64 ? 1 : 0; s.healT = healT; s.healTarget = ht >= 0 ? survivors[ht] : null; s.incapHp = incapHp; s.incapCount = incapCount;
+  s.pinnedBy = fl & 4 ? (NET.zmap.get(pinNid) || s.pinnedBy || { fake: true, dead: false, stun: 0, type: 'pouncer' }) : null;
+  s.beingHealed = fl & 8 ? (survivors[bhIdx] || true) : null;
+  if (s.dead && !wasDead) s.body = { pos: new THREE.Vector3(x, y, z) }; if (!s.dead) s.body = null;
+  if (me) {
+    if (s.hp + s.temp < prev - 0.5 && !s.dead) { s.hurtT = 0.4; sfx('hurt', 0.5); let nz = null, nd = 16; for (const o of zombies) { if (o.dead) continue; const d2 = dist2(o.pos, s.pos); if (d2 < nd) { nd = d2; nz = o; } } if (nz) damageIndicator(nz.pos); }
+    if (s.biled && !wasBiled) $('bile').style.opacity = 1;
+    if (s.pinnedBy || s.dead || (s.incap && s.pos.distanceToSquared(_nv.set(x, y, z)) > 4)) s.pos.set(x, y, z);
+    if (s.incap && player.slot !== 'secondary' && s.inv.secondary) { player.slot = 'secondary'; updateViewmodel(); }
+    return;
+  }
+  s.nt = s.nt || new THREE.Vector3(); s.nt.set(x, y, z); s.yaw = yaw; s.pitch = pitch; s.vel.set(vx, 0, vz);
+  s.slot = slot;
+  if (pid) { if (!s.inv.primary || s.inv.primary.id !== pid) s.inv.primary = { id: pid, mag: 1, reserve: 0 }; } else s.inv.primary = null;
+  if (sid) { if (!s.inv.secondary || s.inv.secondary.id !== sid) s.inv.secondary = { id: sid, mag: 1, reserve: 0 }; }
+  if (shotN !== s.shotN) { if (s.shotN !== undefined) { s.shotT = G.time; const w = curWeapon(s); if (w) { if (!w.melee) botMuzzle(s, w); sfx(w.snd, clamp(1 - Math.sqrt(dist2(s.pos, player.pos)) / 40, 0, w.melee ? 0.2 : 0.45), rand(0.95, 1.05)); } } s.shotN = shotN; }
+  if (shoveN !== s.shoveN) { if (s.shoveN !== undefined) s.shoveT = G.time; s.shoveN = shoveN; }
+  s.reloadT = fl & 16 ? 1 : 0;
+}
+function netApplyInv(inv) {
+  const me = player; let changed = false; const firing = G.time - (me.shotT || -9) < 0.6 || me.reloadT > 0;
+  for (const [k, slot] of [['p', 'primary'], ['s', 'secondary']]) {
+    if ((NET.lock[slot] || 0) > G.time) continue;
+    const a = inv[k]; const cur = me.inv[slot];
+    if (!a) { if (cur) { me.inv[slot] = null; changed = true; } continue; }
+    if (!cur || cur.id !== a[0]) { me.inv[slot] = { id: a[0], mag: a[1], reserve: a[2], fuel: a[3] }; changed = true; }
+    else if (!(firing && me.slot === slot)) { cur.mag = a[1]; cur.reserve = a[2]; cur.fuel = a[3]; }
+  }
+  for (const [k, slot] of [['t', 'throwable'], ['m', 'medkit'], ['pl', 'pills']]) { if ((NET.lock[slot] || 0) > G.time) continue; const v = inv[k] || null; if (me.inv[slot] !== v) { me.inv[slot] = v; changed = true; } }
+  me.upgrade = inv.up || null; me.upgradeAmmo = inv.ua || 0;
+  if (!me.inv[me.slot] && !me.incap) { me.slot = me.inv.primary ? 'primary' : 'secondary'; changed = true; }
+  if (changed) { setGunMesh(me); updateViewmodel(); }
+}
+function netClientEvent(e) {
+  switch (e.e) {
+    case 'call': callout(e.txt, e.c, true); break;
+    case 'sfx': sfx(e.n, e.v, e.r); break;
+    case 'boom': { const p = new THREE.Vector3(e.x, e.y, e.z); FX.explosionFX(p, e.R); expLight.position.set(e.x, e.y + 1.5, e.z); expLight.intensity = 90; const d = Math.sqrt(dist2(p, player.pos)); sfx('explosion', clamp(1.1 - d / 60, 0.15, 1)); shake(clamp(0.7 - d / 40, 0, 0.6)); break; }
+    case 'haz': addHazard(e.k, e.x, e.z, e.r, e.l, null, e.y); break;
+    case 'padd': if (!pickups.some(p => p.nid === e.nid)) addPickup(e.kind, e.id, e.x, e.z, { y: e.y, infinite: e.inf, nid: e.nid }); break;
+    case 'pdel': { const p = pickups.find(q => q.nid === e.nid); if (p) removePickup(p); break; }
+    case 'barrel': { const b = barrels.find(q => q.bid === e.bid); if (b) { b.dead = true; worldGroup.remove(b.obj); barrels.splice(barrels.indexOf(b), 1); } break; }
+    case 'door': if (e.w === 'end' && typeof endDoor !== 'undefined' && endDoor) { endDoor.col.disabled = true; openDoor(endDoor, 1); } break;
+    case 'end': netClientEnd(e); break;
+  }
+}
+function netClientEnd(e) {
+  G[e.won ? 'won' : 'over'] = true; document.exitPointerLock?.(); if (e.won) sfx('win', 1);
+  $('over').style.display = 'flex'; $('overTitle').textContent = e.title; $('overTitle').style.color = e.col; $('overStats').innerHTML = e.stats;
+  ['btnRetry', 'btnNext', 'btnCheckpoint'].forEach(b => $(b).style.display = 'none'); $('netWait').style.display = 'block';
+}
+// client inputs → host (20 Hz; taps are counters so none are lost)
+function netClientSend(dt) {
+  NET.inT -= dt; if (NET.inT > 0 || !NET.host) return; NET.inT = 1 / 20; const s = player, C = NET.ctr;
+  try { NET.host.send({ t: 'in', x: r2(s.pos.x), y: r2(s.pos.y), z: r2(s.pos.z), vx: r2(s.vel.x), vz: r2(s.vel.z), g: s.onGround ? 1 : 0, yaw: r3(s.yaw), pitch: r3(s.pitch), slot: s.slot, f: NET.fireHeld ? 1 : 0, fn: C.fire, un: C.use, u: NET.useHeld ? 1 : 0, sn: C.shove, rn: C.reload, hn: C.heal, zm: G.zoom ? 1 : 0 }); } catch (e) { }
+  if (performance.now() - NET.lastSnap > 6000 && NET.lastSnap) { $('objective').textContent = '⚠ Connection to host is unstable…'; if (performance.now() - NET.lastSnap > 25000 && !G.over) netLost(); }
+}
+// the client's frame: own movement + camera locally; everything else is a replay of host snapshots
+function clientFrame(dt) {
+  updatePlayer(dt);
+  for (const s of survivors) {
+    if (s !== player && s.nt && !s.dead) { if (s.pos.distanceToSquared(s.nt) > 16) s.pos.copy(s.nt); else s.pos.lerp(s.nt, Math.min(1, dt * 12)); }
+    survivorVisual(s, dt);
+  }
+  G.glbLoads = 0; G.frameNo = (G.frameNo || 0) + 1;
+  for (let i = zombies.length - 1; i >= 0; i--) {
+    const z = zombies[i]; z.t += dt; z.flash -= dt;
+    if (z.dead) { z.deathT += dt; z.vis.mesh.rotation.x = -Math.min(1.45, z.deathT * 5); z.vis.mat.opacity = 1 - z.deathT / 1.6; z.vis.mat.transparent = true; if (z.glb) z.glb.visible = z.deathT < 1.6; if (z.deathT > 1.6) { worldGroup.remove(z.vis.root); z.removed = true; zombies.splice(i, 1); NET.zmap.delete(z.nid); continue; } }
+    else if (z.nt) { if (z.pos.distanceToSquared(z.nt) > 25) z.pos.copy(z.nt); else z.pos.lerp(z.nt, Math.min(1, dt * 10)); }
+    if (z.burn > 0 && Math.random() < dt * 30 && dist2(z.pos, camera.position) < 1600) FX.flame(new THREE.Vector3(z.pos.x + rand(-0.3, 0.3), z.pos.y + rand(0.2, z.d.h * 0.8), z.pos.z + rand(-0.3, 0.3)), 0.8, 1.5);
+    z.vis.mat.color.setRGB(z.flash > 0 ? 1 : (z.d.common ? 0.82 : 0.95), z.flash > 0 ? 0.35 : (z.d.common ? 0.82 : 0.95), z.flash > 0 ? 0.35 : (z.d.common ? 0.82 : 0.95));
+    zombieVisual(z, i, dt);
+  }
+  // chopper flight replay
+  const s2 = G.s2; if (s2 && s2.chopper) { const h = s2.chopper; h.t = h.netT !== undefined ? Math.max(h.t + dt, h.netT) : h.t + dt; h.netT = undefined; const k = Math.min(1, h.t / 11), e = 1 - Math.pow(1 - k, 3); h.g.position.set(Math.sin(h.t * 0.4) * 2 * (1 - k), 40 + (M.ROOF + 0.05 - 40) * e, -150 + (-61 + 150) * e); h.g.traverse(o => { if (o.userData.rotor) { o.userData.rotor.rotation.y += dt * 30; if (o.userData.tail) o.userData.tail.rotation.x += dt * 40; } if (o.userData.beacon) o.userData.beacon.visible = (G.time * 2.5 % 1) < 0.25; }); if (k >= 1 && Math.random() < dt * 20) FX.smokePuff(new THREE.Vector3(rand(-6, 6), M.ROOF + 0.3, -61 + rand(-6, 6)), 1.2, 0xc8c0b0); }
+  if (s2) for (const sh of s2.shutters) sh.mesh.position.z *= 0.8;
+  updateHazards(dt); updateFX(dt); for (let i = 0; i < ANIMS.length; i++) ANIMS[i](dt);
+  netClientSend(dt);
 }
 
 // ============================================================
@@ -2441,9 +2761,15 @@ async function boot() {
   $('btnPlay').onclick = () => { initAudio(); if (isTouch) setupTouchOnce(); newGame(charIdx, diff, 0, stageSel); };
   $('btnResume').onclick = () => togglePause();
   $('btnQuit').onclick = () => location.reload();
-  $('btnRetry').onclick = () => newGame(G.charIdx, G.diff, 0, G.stage);
-  $('btnNext').onclick = () => newGame(G.charIdx, G.diff, 0, G.stage + 1, CARRY);
-  $('btnCheckpoint').onclick = () => newGame(G.charIdx, G.diff, G.checkpoint, G.stage);
+  $('btnRetry').onclick = () => isHost() ? netStartGame(G.stage, G.diff, 0, null) : newGame(G.charIdx, G.diff, 0, G.stage);
+  $('btnNext').onclick = () => isHost() ? netStartGame(G.stage + 1, G.diff, 0, CARRY) : newGame(G.charIdx, G.diff, 0, G.stage + 1, CARRY);
+  $('btnCheckpoint').onclick = () => isHost() ? netStartGame(G.stage, G.diff, G.checkpoint, null) : newGame(G.charIdx, G.diff, G.checkpoint, G.stage);
+  // online co-op menu
+  menuChar = () => charIdx; try { $('netName').value = localStorage.getItem('dc_name') || ''; } catch (e) { }
+  $('btnHost').onclick = () => { initAudio(); netHost(); }; $('btnJoin').onclick = () => { initAudio(); netJoin($('netCode').value); };
+  $('lobbyStart').onclick = () => { if (isHost()) netStartGame(stageSel, diff, 0, null); }; $('lobbyLeave').onclick = () => netLeave();
+  { const q = new URLSearchParams(location.search).get('room'); if (q) { $('netCode').value = q; } }
+  $('lobbyShare').onclick = () => { const url = location.origin + location.pathname + '?room=' + NET.code; if (navigator.share) navigator.share({ title: 'Dead Cute: Last Stand', text: `Join my zombie squad! Room ${NET.code}`, url }).catch(() => { }); else navigator.clipboard?.writeText(url).then(() => lobbyStatus('Invite link copied!')); };
   $('btnMenu').onclick = () => location.reload();
   setupSettings();
   // slot taps
@@ -2454,5 +2780,5 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 let touchSetup = false; function setupTouchOnce() { if (!touchSetup) { touchSetup = true; setupTouch(); } }
-window.__game = { fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
+window.__game = { get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
 boot();

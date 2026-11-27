@@ -96,6 +96,18 @@ h1 span{color:#ff5d73}
 
 #minimap{position:absolute;right:max(12px,env(safe-area-inset-right));top:10px;width:min(150px,19vw);height:min(150px,19vw);border-radius:50%;pointer-events:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
 .stage{min-width:170px}.stage small{display:block;font-size:11px;opacity:.75;font-weight:normal}
+/* online co-op */
+.netbox{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.netbox input{background:#1d1630;border:2px solid #5b4a86;color:#fff;border-radius:10px;padding:8px 10px;font-size:15px;width:120px}
+.netbox input#netCode{width:86px;text-transform:uppercase;letter-spacing:4px;text-align:center;font-weight:bold}
+#lobby{position:fixed;inset:0;background:rgba(10,6,20,.92);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:60;color:#fff;gap:8px;padding:10px;overflow:auto}
+#lobby h2{margin:0;font-size:18px;color:#ffd34d}#lobbyCode{font-size:44px;font-weight:900;letter-spacing:10px;color:#fff;background:#2a1f45;border-radius:14px;padding:2px 18px;border:2px solid #ffd34d}
+#lobbyList{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.lp{background:#241a3a;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;align-items:center;min-width:96px;font-size:12px}
+.lp img{height:54px}.lp span{opacity:.85}.lp.empty{opacity:.55;justify-content:center;min-height:70px}
+#lobbyPick{display:flex;gap:6px}.lpick{background:#241a3a;border:2px solid #4a3a6a;color:#fff;border-radius:10px;padding:3px 8px;display:flex;align-items:center;gap:4px;font-size:12px}.lpick img{height:28px}.lpick.sel{border-color:#ffd34d}.lpick:disabled{opacity:.3}
+#lobbyStatus{font-size:13px;min-height:16px;text-align:center}
+#netBadge{position:absolute;left:50%;transform:translateX(-50%);bottom:4px;font-size:10px;background:rgba(0,0,0,.45);padding:2px 8px;border-radius:8px;color:#8dff9e;display:none;pointer-events:none}
+#netWait{display:none;color:#ffd34d;margin:6px}
 /* touch layout: keep thumbs areas clear */
 body.touch #team{top:62px;bottom:auto;transform:scale(.66);transform-origin:top left}
 body.touch #weaponbox{top:8px;bottom:auto;right:calc(156px + env(safe-area-inset-right))}
@@ -118,11 +130,17 @@ body.touch #progWrap{display:none}
 
 <div id="loading" class="overlay"><div class="box"><h1>DEAD <span>CUTE</span></h1><div>Loading survivors…</div><div id="loadbarWrap"><div id="loadbar"></div></div></div></div>
 
+<div id="lobby"><h2>ONLINE CO-OP ROOM</h2><div id="lobbyCode">····</div><div id="lobbyStatus"></div>
+  <div id="lobbyList"></div><div style="font-size:12px;opacity:.8">Pick your survivor:</div><div id="lobbyPick"></div>
+  <div><button id="lobbyShare" class="btn">📨 Share invite</button> <button id="lobbyStart" class="btn big">▶ START (uses the stage &amp; difficulty you chose)</button> <button id="lobbyLeave" class="btn">Leave</button></div>
+  <div id="lobbyWait" style="opacity:.8;font-size:13px">The host picks the stage &amp; difficulty and starts the game.</div></div>
 <div id="menu" class="overlay">
   <h1>DEAD <span>CUTE</span>: LAST STAND</h1>
   <div class="sub">4-player co-op chibi zombie shooter · you + 3 AI teammates · reach the evac safe room</div>
   <div class="label">Choose your survivor</div>
   <div id="chars"></div>
+  <div class="label">Online co-op (play with friends)</div>
+  <div class="netbox"><input id="netName" maxlength="12" placeholder="Your name"><button id="btnHost" class="btn">🌐 Host game</button><input id="netCode" maxlength="4" placeholder="CODE"><button id="btnJoin" class="btn">Join</button></div>
   <div class="label">Stage</div>
   <div class="row"><button class="diff stage sel" data-s="1">1 · The Streets<small>city run to the evac safe room</small></button><button class="diff stage" data-s="2">2 · The Mall<small>shutter defence · 3 floors · rooftop chopper</small></button></div>
   <div class="label">Difficulty</div>
@@ -135,7 +153,7 @@ body.touch #progWrap{display:none}
   <div id="hurt"></div><div id="bile"></div><div id="wailer"></div><div id="scope"></div>
   <img id="vm" alt=""><div id="muzzle"></div>
   <div id="cross"></div><div id="hitmarker"></div><div id="dmgdir"></div>
-  <canvas id="minimap"></canvas><div id="objective"></div><div id="progWrap"><div id="progressbar"></div></div>
+  <canvas id="minimap"></canvas><div id="netBadge"></div><div id="objective"></div><div id="progWrap"><div id="progressbar"></div></div>
   <div id="boss"><div id="bossname"></div><div id="bossbar"><div id="bossfill"></div></div></div>
   <div id="callouts"></div><div id="toast"></div><div id="prompt"></div><div id="progress"><div id="progressFill"></div></div>
   <div id="pinned"></div><div id="reloading">RELOADING…</div><div id="spectate">You died — spectating.<br><small>Teammates can defib your body.</small></div>
@@ -155,7 +173,7 @@ body.touch #progWrap{display:none}
   <button id="btnResume" class="btn">Resume</button> <button id="btnSettingsPause" class="btn">⚙ Settings</button> <button id="btnQuit" class="btn">Quit to menu</button></div></div>
 
 <div id="over" class="overlay"><div class="card"><h1 id="overTitle" style="font-size:30px"></h1><div id="overStats"></div>
-  <button id="btnNext" class="btn big" style="display:none"></button> <button id="btnRetry" class="btn">Restart stage</button> <button id="btnCheckpoint" class="btn">Retry from checkpoint</button> <button id="btnMenu" class="btn">Menu</button></div></div>
+  <div id="netWait">Waiting for the host to restart or continue…</div><button id="btnNext" class="btn big" style="display:none"></button> <button id="btnRetry" class="btn">Restart stage</button> <button id="btnCheckpoint" class="btn">Retry from checkpoint</button> <button id="btnMenu" class="btn">Menu</button></div></div>
 
 <div id="settings" class="overlay"><div class="card setcard"><div class="sethead"><h1 style="font-size:24px;margin:0">⚙ SETTINGS</h1><span><button id="btnSetReset" class="btn">Reset</button> <button id="btnSetClose" class="btn big" style="margin-top:0;padding:8px 24px;font-size:16px">Done</button></span></div><div id="setList"></div></div></div>
 <div id="rotate"><div>📱</div>Rotate your phone to landscape</div>
