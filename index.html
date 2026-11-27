@@ -1,2 +1,165 @@
-# Shooting-Game
-To train your reaction, strategy and teamwork
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="screen-orientation" content="landscape">
+<title>Dead Cute: Last Stand</title>
+<style>
+:root{--ui:#fff;--accent:#ffd34d;--bg:rgba(14,10,22,.72)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#1b1424;font-family:'Trebuchet MS',system-ui,sans-serif;color:var(--ui);touch-action:none}
+#game{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh}
+#game canvas{display:block;width:100% !important;height:100% !important}
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;z-index:20}
+#loading{display:flex;background:#140e1c url(assets/key_art.jpg) center/cover;}
+#loading .box{background:var(--bg);padding:22px 30px;border-radius:16px;text-align:center}
+#loadbarWrap{width:260px;height:10px;background:#333;border-radius:6px;overflow:hidden;margin-top:10px}#loadbar{height:100%;width:0;background:var(--accent)}
+#menu{background:linear-gradient(90deg,rgba(15,8,25,.92) 0%,rgba(15,8,25,.75) 55%,rgba(15,8,25,.25) 100%),url(assets/key_art.jpg) center/cover;align-items:flex-start;padding:2.5vh 5vw;overflow:auto}
+h1{font-size:clamp(28px,6vh,56px);margin:0;letter-spacing:2px;text-shadow:0 4px 0 #8a1f2a,0 8px 20px #000;color:#ffe0a8;font-weight:900}
+h1 span{color:#ff5d73}
+.sub{opacity:.85;margin:4px 0 2vh;font-size:clamp(12px,2.2vh,16px)}
+.label{font-weight:bold;letter-spacing:1px;font-size:12px;opacity:.75;margin:1.2vh 0 .6vh;text-transform:uppercase}
+#chars{display:flex;gap:10px;flex-wrap:wrap}
+.char{background:rgba(255,255,255,.08);border:2px solid transparent;border-radius:14px;padding:6px 8px 8px;width:clamp(78px,13vh,110px);color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;font-family:inherit}
+.char img{height:clamp(70px,14vh,120px);object-fit:contain;filter:drop-shadow(0 4px 6px #000)}
+.char small{opacity:.7;font-size:11px}.char.sel{border-color:var(--accent);background:rgba(255,211,77,.15)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.diff,.btn{background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.2);color:#fff;border-radius:10px;padding:8px 14px;font-weight:bold;cursor:pointer;font-family:inherit;font-size:14px}
+.diff.sel{border-color:var(--accent);color:var(--accent)}
+.btn.big{background:linear-gradient(#ff6a5a,#c8323a);border-color:#ffb0a0;font-size:clamp(16px,3vh,22px);padding:1.4vh 34px;margin-top:2vh;box-shadow:0 6px 0 #6e1620}
+.btn:active{transform:translateY(3px)}
+.help{font-size:12px;opacity:.7;margin-top:1.5vh;max-width:560px;line-height:1.5}
+/* HUD */
+#hud{display:none;position:fixed;inset:0;pointer-events:none;z-index:5}
+#team{position:absolute;left:max(10px,env(safe-area-inset-left));bottom:12px;display:flex;flex-direction:column;gap:5px}
+.mate{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:10px;padding:4px 8px 4px 4px;width:clamp(170px,26vw,240px)}
+.mate.me{outline:2px solid rgba(255,211,77,.5)}.mate .av{width:32px;height:32px;border-radius:50%;border:2px solid;overflow:hidden;background:#2a2238;flex:none}.mate .av img{width:100%;height:180%;object-fit:cover;object-position:top}
+.mate .info{flex:1;min-width:0}.mate .nm{font-size:11px;font-weight:bold}.mate .bar{position:relative;height:7px;background:#3b2e3e;border-radius:4px;overflow:hidden;margin-top:2px}
+.mate .hp{position:absolute;left:0;top:0;bottom:0;background:#42d977;transition:width .15s}.mate .tmp{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(90deg,#fff 0 3px,transparent 3px 5px);opacity:.8}
+.mate .inv{display:flex;gap:2px;height:14px;margin-top:2px}.mate .inv img{height:14px}.mate .hpnum{font-weight:bold;font-size:13px;width:38px;text-align:right}
+.mate.down{background:rgba(120,10,20,.75);animation:pulse 1s infinite}.mate.dead{opacity:.45}.mate.bw .av{filter:grayscale(1)}.mate.pinned{background:rgba(140,40,120,.8)}
+@keyframes pulse{50%{background:rgba(200,30,40,.85)}}
+#weaponbox{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:12px;text-align:right;background:var(--bg);border-radius:12px;padding:6px 12px}
+#ammo b{font-size:30px}#ammo span{font-size:14px;opacity:.75;margin-left:4px}#wname{font-size:11px;opacity:.85}
+#slots{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:6px;pointer-events:auto}
+.slot{width:58px;height:42px;border-radius:9px;background:var(--bg);border:2px solid rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;position:relative}
+.slot img{max-width:88%;max-height:82%}.slot.sel{border-color:var(--accent);background:rgba(255,211,77,.22)}.slot.empty{opacity:.35}.slot i{position:absolute;top:1px;left:4px;font-size:9px;opacity:.6;font-style:normal}
+#cross{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px}
+#cross:before,#cross:after{content:'';position:absolute;background:#fff;box-shadow:0 0 2px #000}#cross:before{left:10px;top:0;width:2px;height:7px;box-shadow:0 15px 0 #fff}#cross:after{top:10px;left:0;height:2px;width:7px;box-shadow:15px 0 0 #fff}
+#hitmarker{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border:2px solid #fff;transform:rotate(45deg);opacity:0;border-radius:3px}
+#vm{position:absolute;right:4vw;bottom:-2vh;height:38vh;max-width:62vw;object-fit:contain;filter:drop-shadow(0 8px 10px rgba(0,0,0,.6));transform-origin:80% 80%;z-index:-1}
+#vm.item{height:24vh;right:12vw;bottom:2vh}
+#muzzle{position:absolute;right:calc(4vw + 30vh);bottom:22vh;width:12vh;height:12vh;background:radial-gradient(circle,#fff6c0 0%,#ffb030 35%,rgba(255,120,0,0) 70%);border-radius:50%;opacity:0;z-index:-1}
+#scope{display:none;position:absolute;inset:0;background:radial-gradient(circle at center,transparent 0 33vh,#000 33.5vh)}#scope:before,#scope:after{content:'';position:absolute;background:#000}#scope:before{left:50%;top:0;bottom:0;width:2px}#scope:after{top:50%;left:0;right:0;height:2px}
+#prompt{position:absolute;left:50%;top:60%;transform:translateX(-50%);background:var(--bg);padding:6px 14px;border-radius:8px;font-size:14px;display:none;white-space:nowrap}
+#progress{position:absolute;left:50%;top:66%;transform:translateX(-50%);width:220px;height:10px;background:#333;border-radius:6px;overflow:hidden;display:none}#progressFill{height:100%;background:#7dff9a;width:0}
+#toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-weight:bold;text-shadow:0 2px 4px #000;opacity:0;transition:opacity .3s;font-size:15px;text-align:center}
+#callouts{position:absolute;right:max(14px,env(safe-area-inset-right));top:60px;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.callout{background:var(--bg);padding:3px 10px;border-radius:6px;font-size:13px;font-weight:bold;animation:fadein .3s}
+@keyframes fadein{from{opacity:0;transform:translateX(20px)}}
+#objective{position:absolute;left:max(12px,env(safe-area-inset-left));top:10px;background:var(--bg);padding:5px 12px;border-radius:8px;font-size:13px;max-width:45vw}
+#progWrap{position:absolute;left:max(12px,env(safe-area-inset-left));top:40px;width:160px;height:5px;background:rgba(255,255,255,.15);border-radius:3px;overflow:hidden}#progressbar{height:100%;background:var(--accent);width:0}
+#hurt{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(200,0,0,.75) 100%);opacity:0}
+#bile{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(120,200,40,.15) 20%,rgba(90,160,20,.85) 100%);opacity:0;transition:opacity .4s}
+#wailer{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(80,0,90,.6) 100%);opacity:0;transition:opacity .5s}
+#dmgdir{position:absolute;left:50%;top:50%;width:200px;height:200px;margin:-100px;opacity:0;transition:opacity .3s}#dmgdir:before{content:'';position:absolute;left:50%;top:-10px;margin-left:-30px;border:30px solid transparent;border-bottom:22px solid rgba(255,40,40,.8)}
+#pinned{display:none;position:absolute;left:50%;top:35%;transform:translateX(-50%);color:#ff9de0;font-weight:bold;font-size:20px;text-shadow:0 2px 6px #000;text-align:center}
+#reloading{display:none;position:absolute;left:50%;top:56%;transform:translateX(-50%);font-weight:bold;color:var(--accent);text-shadow:0 2px 3px #000}
+#boss{display:none;position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(420px,46vw);text-align:center}#bossname{font-weight:900;color:#ff5d5d;text-shadow:0 2px 3px #000;letter-spacing:1px}
+#bossbar{height:12px;background:rgba(0,0,0,.6);border:2px solid #ff5d5d;border-radius:8px;overflow:hidden}#bossfill{height:100%;background:linear-gradient(#ff7a5a,#c0202a);width:100%}
+#spectate{display:none;position:absolute;top:30%;left:50%;transform:translateX(-50%);font-size:22px;font-weight:bold;color:#ff7070;text-shadow:0 2px 4px #000;text-align:center}
+/* touch */
+#touch{display:none;position:fixed;inset:0;pointer-events:none;z-index:6}
+#stick{position:absolute;left:8vw;bottom:18vh;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3);opacity:.45;pointer-events:none}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.55)}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;background:rgba(20,14,30,.55);border:2px solid rgba(255,255,255,.35);color:#fff;font-weight:bold;font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center}
+.tb.on{background:rgba(255,211,77,.5)}
+#bFire{right:calc(6vw + env(safe-area-inset-right));bottom:24vh;width:84px;height:84px;font-size:15px;background:rgba(200,40,50,.55)}
+#bJump{right:calc(3vw + env(safe-area-inset-right));bottom:46vh;width:52px;height:52px}
+#bReload{right:calc(16vw + env(safe-area-inset-right));bottom:44vh;width:52px;height:52px}
+#bShove{right:calc(19vw + env(safe-area-inset-right));bottom:23vh;width:56px;height:56px}
+#bUse{right:calc(13vw + env(safe-area-inset-right));bottom:62vh;width:56px;height:56px;background:rgba(40,160,80,.55)}
+#bHeal{display:none;right:calc(13vw + 100px + env(safe-area-inset-right));bottom:calc(62vh - 78px);min-width:62px;height:44px;padding:0 8px;border-radius:22px;font-size:12px;white-space:nowrap;background:rgba(220,60,70,.7);border-color:#ffb0b6}
+#bZoom{right:calc(3vw + env(safe-area-inset-right));bottom:62vh;width:46px;height:46px}
+#bLight{left:calc(2vw + env(safe-area-inset-left));top:62px;width:40px;height:40px;font-size:16px}
+#bFull{right:calc(2vw + env(safe-area-inset-right) + 48px);top:10px;width:40px;height:40px;font-size:18px;border-radius:10px}
+#bSet{right:calc(2vw + env(safe-area-inset-right) + 96px);top:10px;width:40px;height:40px;font-size:18px;border-radius:10px}
+#bPause{right:calc(2vw + env(safe-area-inset-right));top:10px;width:40px;height:40px;font-size:16px;border-radius:10px}
+#pause{background:rgba(10,6,16,.85)}#pause .card,#over .card{background:#221a30;border-radius:16px;padding:22px 30px;text-align:center;max-width:92vw}
+#over{background:rgba(10,6,16,.85)}#overStats table{margin:10px auto;border-collapse:collapse;font-size:13px}#overStats td,#overStats th{padding:3px 10px}
+#rotate{display:none;position:fixed;inset:0;background:#140e1c;z-index:99;align-items:center;justify-content:center;flex-direction:column;font-size:20px;text-align:center}
+#rotate div{font-size:60px;animation:rot 2s infinite}@keyframes rot{50%{transform:rotate(90deg)}}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
+@media (max-height:480px){.slot{width:46px;height:34px}.mate{padding:2px 6px 2px 3px}.mate .av{width:24px;height:24px}#ammo b{font-size:22px}#weaponbox{bottom:8px}#team{bottom:8px;gap:3px}}
+
+#minimap{position:absolute;right:max(12px,env(safe-area-inset-right));top:10px;width:min(150px,19vw);height:min(150px,19vw);border-radius:50%;pointer-events:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+.stage{min-width:170px}.stage small{display:block;font-size:11px;opacity:.75;font-weight:normal}
+/* touch layout: keep thumbs areas clear */
+body.touch #team{top:62px;bottom:auto;transform:scale(.66);transform-origin:top left}
+body.touch #weaponbox{top:8px;bottom:auto;right:calc(156px + env(safe-area-inset-right))}
+body.touch #minimap{top:60px;right:calc(23vw + env(safe-area-inset-right));width:min(112px,15vw);height:min(112px,15vw)}
+body.touch #boss{top:62px}
+body.touch #callouts{top:178px}
+body.touch #slots{bottom:6px}
+body.touch #vm{right:16vw;height:32vh}
+body.touch #bLight{top:auto;bottom:22vh;left:calc(2vw + env(safe-area-inset-left))}
+body.touch #progWrap{display:none}
+#settings{background:rgba(10,6,16,.88);z-index:40}
+.setcard{width:min(560px,94vw);max-height:92vh;overflow:auto;text-align:left}.sethead{position:sticky;top:-22px;background:#221a30;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0 10px;z-index:2}
+@media (max-height:480px){.setrow{padding:3px 0;font-size:14px}.setcard{padding:14px 22px}}
+.setrow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) 56px;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:15px}
+.setrow input[type=range]{width:100%;height:30px;accent-color:#ffd34d}.setrow b{text-align:right;color:#ffd34d;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="loading" class="overlay"><div class="box"><h1>DEAD <span>CUTE</span></h1><div>Loading survivors…</div><div id="loadbarWrap"><div id="loadbar"></div></div></div></div>
+
+<div id="menu" class="overlay">
+  <h1>DEAD <span>CUTE</span>: LAST STAND</h1>
+  <div class="sub">4-player co-op chibi zombie shooter · you + 3 AI teammates · reach the evac safe room</div>
+  <div class="label">Choose your survivor</div>
+  <div id="chars"></div>
+  <div class="label">Stage</div>
+  <div class="row"><button class="diff stage sel" data-s="1">1 · The Streets<small>city run to the evac safe room</small></button><button class="diff stage" data-s="2">2 · The Mall<small>shutter defence · 3 floors · rooftop chopper</small></button></div>
+  <div class="label">Difficulty</div>
+  <div class="row"><button class="diff" data-d="easy">Easy</button><button class="diff sel" data-d="normal">Normal</button><button class="diff" data-d="advanced">Advanced</button><button class="diff" data-d="expert">Expert</button></div>
+  <div class="row" style="align-items:center"><button id="btnPlay" class="btn big">▶ PLAY CAMPAIGN</button><button id="btnFull" class="btn" style="margin-top:2vh">⛶ Full screen</button><button id="btnSettingsMenu" class="btn" style="margin-top:2vh">⚙ Settings</button></div>
+  <div class="help"><b>PC:</b> WASD move · Mouse aim/fire · Right-click shove · E use/revive (hold) · H heal nearby teammate · R reload · 1-5 / wheel switch · Z scope · F flashlight · Space jump / climb onto cars &amp; ledges · Shift walk<br><b>Mobile (landscape):</b> left thumb moves · drag right side to look · FIRE · USE (hold to revive) · tap item slots</div>
+</div>
+
+<div id="hud">
+  <div id="hurt"></div><div id="bile"></div><div id="wailer"></div><div id="scope"></div>
+  <img id="vm" alt=""><div id="muzzle"></div>
+  <div id="cross"></div><div id="hitmarker"></div><div id="dmgdir"></div>
+  <canvas id="minimap"></canvas><div id="objective"></div><div id="progWrap"><div id="progressbar"></div></div>
+  <div id="boss"><div id="bossname"></div><div id="bossbar"><div id="bossfill"></div></div></div>
+  <div id="callouts"></div><div id="toast"></div><div id="prompt"></div><div id="progress"><div id="progressFill"></div></div>
+  <div id="pinned"></div><div id="reloading">RELOADING…</div><div id="spectate">You died — spectating.<br><small>Teammates can defib your body.</small></div>
+  <div id="team"></div>
+  <div id="slots">
+    <div class="slot" id="slot0"><i>1</i><img></div><div class="slot" id="slot1"><i>2</i><img></div><div class="slot" id="slot2"><i>3</i><img></div><div class="slot" id="slot3"><i>4</i><img></div><div class="slot" id="slot4"><i>5</i><img></div>
+  </div>
+  <div id="weaponbox"><div id="ammo"></div><div id="wname"></div></div>
+</div>
+
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <div class="tb" id="bFire">FIRE</div><div class="tb" id="bJump">JUMP</div><div class="tb" id="bReload">RELOAD</div><div class="tb" id="bShove">SHOVE</div><div class="tb" id="bUse">USE</div><div class="tb" id="bHeal">✚ HEAL</div><div class="tb" id="bZoom">🔭</div><div class="tb" id="bLight">🔦</div><div class="tb" id="bPause">II</div><div class="tb" id="bFull">⛶</div><div class="tb" id="bSet">⚙</div>
+</div>
+
+<div id="pause" class="overlay"><div class="card"><h1 style="font-size:32px">PAUSED</h1>
+  <button id="btnResume" class="btn">Resume</button> <button id="btnSettingsPause" class="btn">⚙ Settings</button> <button id="btnQuit" class="btn">Quit to menu</button></div></div>
+
+<div id="over" class="overlay"><div class="card"><h1 id="overTitle" style="font-size:30px"></h1><div id="overStats"></div>
+  <button id="btnNext" class="btn big" style="display:none"></button> <button id="btnRetry" class="btn">Restart stage</button> <button id="btnCheckpoint" class="btn">Retry from checkpoint</button> <button id="btnMenu" class="btn">Menu</button></div></div>
+
+<div id="settings" class="overlay"><div class="card setcard"><div class="sethead"><h1 style="font-size:24px;margin:0">⚙ SETTINGS</h1><span><button id="btnSetReset" class="btn">Reset</button> <button id="btnSetClose" class="btn big" style="margin-top:0;padding:8px 24px;font-size:16px">Done</button></span></div><div id="setList"></div></div></div>
+<div id="rotate"><div>📱</div>Rotate your phone to landscape</div>
+
+<script src="game.js"></script>
+</body>
+</html>
