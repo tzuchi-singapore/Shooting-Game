@@ -12,7 +12,7 @@ import { Rig, survivorPose, zombiePose } from './rig.js';
 import * as FX from './fx.js';
 import { WCFG, ICFG, initWeapons3D, weaponProto, itemProto, cloneWeapon, loadRaw } from './weapons3d.js';
 import { SURVIVORS, WEAPONS, ITEMS, INFECTED, DIFFICULTY } from './data.js';
-import { initAudio, sfx as sfx0, startAmbience, setTension, setVolume, setMix } from './audio.js';
+import { initAudio, sfx as sfx0, startAmbience, setTension, setVolume, setMix, loop as sfxLoop, stopLoops } from './audio.js';
 import { Peer } from 'peerjs';
 function sfx(n, v, r) { sfx0(n, v, r); if (NET.mode === 'host' && G && G.netLive && NET_SFX.has(n)) NET.ev.push({ e: 'sfx', n, v, r }); }
 
@@ -370,16 +370,17 @@ function animateSurvivor(s, dt) {
   }
 }
 const MALL_TYPES = new Set(['riot', 'clown', 'shopper', 'janitor']);
-const COMMON_SET = new Set(['walker_m', 'walker_f', 'hazmat', 'shopper', 'janitor', 'riot', 'clown']);
+const COMMON_SET = new Set(['walker_m', 'walker_f', 'hazmat', 'shopper', 'janitor', 'riot', 'clown', 'tourist', 'chef', 'dealer', 'bellhop', 'lifeguard', 'waiter']);
+const zAI = z => z.d.ai || z.type;
 function animateZombie(z, dt) {
   const A = z.anim, sp = z.dead ? 0 : Math.hypot(z.vel.x, z.vel.z);
   A.ph += dt * (2 + sp * 1.9);
   let special = null, spv = 0;
-  if (z.type === 'juggernaut' && z.ab.throwT > 0) { special = 'throw'; spv = 1 - z.ab.throwT / 1.0; }
-  if (z.type === 'abomination' && z.ab.act) { const a = z.ab.act; special = a.kind === 'slam' ? 'slam' : a.kind === 'throw' ? 'throw' : a.kind === 'summon' ? 'roar' : null; spv = a.kind === 'slam' ? a.t / 1.3 : a.t / 0.9; }
+  if (zAI(z) === 'juggernaut' && z.ab.throwT > 0) { special = 'throw'; spv = 1 - z.ab.throwT / 1.0; }
+  if (zAI(z) === 'abomination' && z.ab.act) { const a = z.ab.act; special = a.kind === 'slam' ? 'slam' : a.kind === 'throw' ? 'throw' : a.kind === 'summon' ? 'roar' : null; spv = a.kind === 'slam' ? a.t / 1.3 : a.t / 0.9; }
   const attack = G.time - (z.atkT || -9) < 0.4 ? (G.time - z.atkT) / 0.4 : 0;
   const crouch = z.type === 'wailer' && z.state === 'idle';
-  const pose = zombiePose(COMMON_SET.has(z.type) && !MALL_TYPES.has(z.type) ? 'common' : z.type, { ph: A.ph, amp: Math.min(1.1, sp / 5), t: G.time, attack, special, sp: spv, crouch, dead: z.dead, seed: A.seed,
+  const pose = zombiePose(COMMON_SET.has(z.type) && !MALL_TYPES.has(z.type) ? 'common' : zAI(z), { ph: A.ph, amp: Math.min(1.1, sp / 5), t: G.time, attack, special, sp: spv, crouch, dead: z.dead, seed: A.seed,
     leap: z.ab.leaping, climb: !!z.climb, pinning: !!z.pinning, charge: z.ab.charging || (z.ab.act && z.ab.act.kind === 'charge') });
   z.rig.apply(pose);
   // facing: toward target when close / attacking, else along velocity
@@ -637,7 +638,7 @@ function killZombie(z, src) {
   G.kills++;
   if (z.type === 'bloater') { sfx('vomit', 0.7); spawnPuff(z.pos.clone().setY(1), 0x9acd32, 30, 4); survivors.forEach(s => { if (!s.dead && dist2(s.pos, z.pos) < 16) bile(s); }); }
   if (z.type === 'spewer') addHazard('acid', z.pos.x, z.pos.z, 2, 4, null, z.pos.y);
-  if (z.d.boss) { sfx('roar', 0.8, 0.7); if (z.d.final) onFinalBossDead(); if (z.type === 'juggernaut') { G.tension = 0.3; toast('Juggernaut down!'); } }
+  if (z.d.boss) { sfx('roar', 0.8, 0.7); if (z.d.final) { if (STG.onFinalBossDead) STG.onFinalBossDead(z); else if (G.stage === 1 && endDoor) onFinalBossDead(); } if (!z.d.final) { G.tension = 0.3; toast(`${z.d.name} down!`); } }
   else sfx('zdeath', 0.25 + (z.d.special ? 0.4 : 0));
   if (G.boss === z) G.boss = null;
 }
@@ -1051,8 +1052,8 @@ function handleUse(s, dt, held, pressed, healTap = false) {
     if (body && !best) { prompt = `Press 4 then FIRE to defibrillate ${body.name}`; }
     if (!best && mate) { prompt = `USE / HEAL: heal ${mate.name} (${Math.ceil(totalHp(mate))} HP)`; if (pressed) { doHeal(); mate = null; } }
     if (best && !s.healTarget) {
-      if (best.hold) { prompt = `Hold USE: ${best.label}`; if (held) { s.useHoldT = (s.useHoldT || 0) + dt; progress = s.useHoldT / best.hold; if (s.useHoldT >= best.hold) { s.useHoldT = 0; if (!isClient()) { best.done = true; if (best.onUse) best.onUse(best, s); else startCrescendo(best); } } } else s.useHoldT = 0; }
-      else { prompt = pickupPrompt(best, s); if (pressed) takePickup(s, best); }
+      if (best.hold) { prompt = `Hold USE: ${best.label}`; if (held && !s.useHoldT && s.isPlayer) sfx0('button', 0.45); if (held) { s.useHoldT = (s.useHoldT || 0) + dt; progress = s.useHoldT / best.hold; if (s.useHoldT >= best.hold) { s.useHoldT = 0; if (!isClient()) { best.done = true; if (best.onUse) best.onUse(best, s); else startCrescendo(best); } } } else s.useHoldT = 0; }
+      else { prompt = pickupPrompt(best, s); if (pressed) { if (isClient() && s.isPlayer) sfx0(best.kind === 'weapon' ? 'pickup_gun' : 'pickup_item', 0.7); takePickup(s, best); } }
       if (mate && s.isPlayer) prompt += `   ·   ✚ HEAL: ${mate.name} (${Math.ceil(totalHp(mate))} HP)`;
     }
     if (s.isPlayer) { const hb = $('bHeal'); const show = !!mate && !s.healTarget; if (hb && hb.dataset.on !== String(show)) { hb.dataset.on = String(show); hb.style.display = show ? 'flex' : 'none'; } if (show && hb) { const t = `✚ ${mate.name}`; if (hb.textContent !== t) hb.textContent = t; } }
@@ -1075,7 +1076,7 @@ function takePickup(s, p) { if (isClient()) return;
     else if (it.slot === 'upgrade') { if (!s.inv.primary) took = false; else { s.upgrade = p.id; s.upgradeAmmo = WEAPONS[s.inv.primary.id].mag; if (s.isPlayer) toast(`${it.name} loaded!`); } }
     else { if (s.inv[it.slot] === p.id) took = false; else { const old = s.inv[it.slot]; s.inv[it.slot] = p.id; if (old && !p.infinite) addPickup('item', old, p.pos.x + 0.4, p.pos.z, { y: p.pos.y }); if (s.isPlayer) toast(`Picked up ${it.name}`); } }
   }
-  if (took) { sfx('pickup', s.isPlayer ? 0.6 : 0.15); if (!p.infinite && p.id !== 'ammo') removePickup(p); if (s.isPlayer) updateViewmodel(); }
+  if (took) { sfx(p.kind === 'weapon' ? 'pickup_gun' : p.id === 'ammo' ? 'pickup' : 'pickup_item', s.isPlayer ? 0.7 : 0.15); if (!p.infinite && p.id !== 'ammo') removePickup(p); if (s.isPlayer) updateViewmodel(); }
 }
 function dropWeapon(s, id, at) { if (id === 'pistol') return; addPickup('weapon', id, at.x + rand(-0.6, 0.6), at.z + rand(-0.6, 0.6), { y: at.y || 0 }); }
 
@@ -1086,7 +1087,8 @@ function moveBody(s, dt, r) {
     if (k >= 1) { s.mantle = null; s.onGround = true; s.vy = 0; s.pos.y = m.y1; } return;
   }
   s.vel.x *= s.onGround ? 1 : 0.995; s.vel.z *= s.onGround ? 1 : 0.995;
-  s.pos.x += s.vel.x * dt; s.pos.z += s.vel.z * dt;
+  const wade = STG.wade && STG.wade(s.pos) ? 0.6 : 1;
+  s.pos.x += s.vel.x * dt * wade; s.pos.z += s.vel.z * dt * wade;
   s.vy -= 18 * dt; s.pos.y += s.vy * dt;
   const gnd = groundAt(s.pos.x, s.pos.z, s.pos.y);
   if (s.pos.y <= gnd) { if (s.vy < -14 && !s.incap) hurt(s, (-s.vy - 14) * 4, null); s.pos.y = gnd; s.vy = 0; s.onGround = true; }
@@ -1379,6 +1381,7 @@ function updateZombie(z, dt) {
   if (z.limp > 0) z.limp -= dt;
   z.flash -= dt; z.vis.mat.color.setRGB(z.flash > 0 ? 1 : (z.d.common ? 0.82 : 0.95), z.flash > 0 ? 0.35 : (z.d.common ? 0.82 : 0.95), z.flash > 0 ? 0.35 : (z.d.common ? 0.82 : 0.95));
   const d = z.d;
+  if (z.leap) { updateLeap(z, dt); return false; }
   if (z.stun > 0) { z.stun -= dt; z.vel.multiplyScalar(Math.pow(0.02, dt)); moveZ(z, dt); return false; }
   // idle commons wander until alerted
   if (z.state === 'idle') {
@@ -1393,11 +1396,13 @@ function updateZombie(z, dt) {
   // lure overrides commons
   let goal = t.pos; if (d.common && G.lure && dist2(G.lure.pos, z.pos) < 1600 && !(t.biled > 0)) goal = G.lure.pos;
   if (d.common) commonAI(z, dt, t, goal);
-  else switch (z.type) {
+  else switch (zAI(z)) {
     case 'bloater': bloaterAI(z, dt, t); break; case 'lasher': lasherAI(z, dt, t); break; case 'pouncer': pouncerAI(z, dt, t); break;
     case 'rammer': rammerAI(z, dt, t); break; case 'rider': riderAI(z, dt, t); break; case 'spewer': spewerAI(z, dt, t); break;
     case 'juggernaut': juggernautAI(z, dt, t); break; case 'wailer': updateWailer(z, dt); break; case 'abomination': abominationAI(z, dt, t); break;
+    default: if (d.bossAI) d.bossAI(z, dt, t);
   }
+  if (d.boss && z.type !== 'wailer') bossStuckCheck(z, t, dt);
   // infected outside a closed mall shutter bash it
   if (z.blockedDoor && z.blockedDoor.hit && dist2h(z.pos, z.blockedDoor.dout) < 9) { z.blockedDoor.hit(z, dt); z.atkT = G.time - (z.t % 0.8 < 0.1 ? 0 : 1); }
   // clown: squeaky shoes drag every idle infected nearby into the chase
@@ -1420,8 +1425,9 @@ function moveZ(z, dt) {
     if (z.pos.y >= c.top || c.t > 1.6) { z.pos.y = Math.min(z.pos.y, c.top); z.pos.x += c.dx * 0.45; z.pos.z += c.dz * 0.45; z.climb = null; z.onG = true; }
     return;
   }
-  const bx = z.pos.x, bz = z.pos.z; z.pos.x += z.vel.x * dt; z.pos.z += z.vel.z * dt;
-  const hit = pushOut(z.pos, z.d.r, z.d.h);
+  const bx = z.pos.x, bz = z.pos.z; const wade = STG.wade && STG.wade(z.pos) ? 0.65 : 1; z.pos.x += z.vel.x * dt * wade; z.pos.z += z.vel.z * dt * wade;
+  // big bosses squeeze onto escalators with a slimmer body so they can step off the top lip
+  const onEsc = z.d.boss && z.escPath; const hit = pushOut(z.pos, onEsc ? Math.min(z.d.r, 0.6) : z.d.r, onEsc ? 0.8 : z.d.h);
   // gravity / floors / ramps
   z.vy -= 18 * dt; z.pos.y += z.vy * dt; const gy = groundAt(z.pos.x, z.pos.z, z.pos.y);
   if (z.pos.y <= gy) { if (z.vy < -11 && !z.d.boss) z.stun = Math.max(z.stun, 0.6); z.pos.y = gy; z.vy = 0; z.onG = true; }
@@ -1504,11 +1510,46 @@ function spewerAI(z, dt, t) {
 function juggernautAI(z, dt, t) {
   z.ab.cd -= dt; z.atkCd -= dt; const L = Math.sqrt(dist2(z.pos, t.pos));
   if (z.ab.throwT > 0) { z.ab.throwT -= dt; z.vel.multiplyScalar(0.8); moveZ(z, dt); if (z.ab.throwT <= 0) { const from = z.pos.clone().setY(3.2); const dir = new THREE.Vector3(t.pos.x - z.pos.x, 0, t.pos.z - z.pos.z); const fl = dir.length(); dir.normalize(); dir.y = 0.08 + fl * 0.01; dir.normalize(); throwProjectile('rock', from, dir, z); } return; }
-  if (L > 12 && L < 40 && z.ab.cd <= 0 && los(z.pos, t.pos, 3, 1)) { z.ab.cd = 7; z.ab.throwT = 1.0; sfx('roar', 0.7); return; }
+  if (L > 12 && L < 40 && z.ab.cd <= 0 && !z.escPath && los(z.pos, t.pos, 3, 1)) { z.ab.cd = 7; z.ab.throwT = 1.0; sfx('roar', 0.7); return; }
   steer(z, t.pos, z.d.speed * (z.burn > 0 ? 1.2 : 1), dt, 1.6);
   if (L < 2.6 && z.atkCd <= 0) { z.atkCd = 1.5; z.atkT = G.time; hurt(t, t.incap ? 50 : z.d.dmg, z); knock(t, new THREE.Vector3(t.pos.x - z.pos.x, 0, t.pos.z - z.pos.z), 11); shake(0.6); sfx('explosion', 0.3, 1.6); }
   // smash cars out of the way
   if (Math.random() < 0.01) sfx('roar', 0.35, 0.8);
+}
+// ---------- boss mobility: never let a boss get stranded on the wrong floor ----------
+function bossStuckCheck(z, t, dt) {
+  if (z.ab.act || z.leap || z.ab.throwT > 0) return;
+  z.skT = (z.skT || 0) + dt; if (!z.skP) z.skP = z.pos.clone();
+  if (z.skT < 2.5) return;
+  const mv = Math.hypot(z.pos.x - z.skP.x, z.pos.z - z.skP.z) + Math.abs(z.pos.y - z.skP.y);
+  const diffFloor = Math.abs(t.pos.y - z.pos.y) > 2.5, far = dist2h(z.pos, t.pos) > 16;
+  z.skN = mv < 1.2 && far ? (z.skN || 0) + 1 : 0; z.offT = diffFloor ? (z.offT || 0) + z.skT : 0; z.skP.copy(z.pos); z.skT = 0;
+  if ((z.skN >= 2 && (diffFloor || far)) || z.offT > 26) bossLeap(z, t);
+}
+function bossLeap(z, t) {
+  const dx = z.pos.x - t.pos.x, dz = z.pos.z - t.pos.z, L = Math.hypot(dx, dz) || 1; let dest = null; const tmp = V3(0, 0, 0);
+  for (const [r, a] of [[4, 0], [4, 0.7], [4, -0.7], [3, 1.6], [3, -1.6], [5, 3.1], [2, 0]]) {
+    const ca = Math.cos(a), sa = Math.sin(a), ux = (dx * ca - dz * sa) / L, uz = (dx * sa + dz * ca) / L;
+    const x = t.pos.x + ux * r, zz = t.pos.z + uz * r, y = groundAt(x, zz, t.pos.y + 0.6);
+    if (Math.abs(y - t.pos.y) > 0.7) continue; tmp.set(x, y, zz); pushOut(tmp, z.d.r, 1.7); if (Math.hypot(tmp.x - x, tmp.z - zz) > 0.3) continue;
+    dest = tmp.clone(); break;
+  }
+  if (!dest) dest = t.pos.clone();
+  const span = Math.hypot(dest.x - z.pos.x, dest.z - z.pos.z);
+  z.leap = { a: z.pos.clone(), b: dest, t: 0, dur: clamp(span / 13, 0.9, 1.9), h: Math.max(3, dest.y - z.pos.y + 3.5) };
+  z.escPath = null; z.vel.set(0, 0, 0); z.vy = 0; z.skN = 0; z.offT = 0; z.climb = null;
+  sfx('roar_long', clamp(1 - Math.sqrt(dist2(z.pos, player.pos)) / 70, 0.3, 1), 1.1);
+  if (dist2(z.pos, player.pos) < 3600) callout(`The ${z.d.name} LEAPS after you!`, '#ff5050');
+}
+function updateLeap(z, dt) {
+  const l = z.leap; l.t += dt / l.dur; const k = Math.min(1, l.t);
+  z.pos.set(l.a.x + (l.b.x - l.a.x) * k, l.a.y + (l.b.y - l.a.y) * k + Math.sin(Math.PI * k) * l.h, l.a.z + (l.b.z - l.a.z) * k);
+  z.yaw = Math.atan2(l.b.x - l.a.x, l.b.z - l.a.z);
+  if (k < 1) return;
+  z.pos.copy(l.b); z.leap = null; z.onG = true; z.vy = 0; z.stun = 0.5; z.skP = z.pos.clone(); z.skT = 0;
+  const pd = Math.sqrt(dist2(z.pos, player.pos)); shake(clamp(0.9 - pd / 40, 0, 0.9)); sfx('explosion', clamp(0.8 - pd / 60, 0.1, 0.8), 0.6);
+  spawnPuff(z.pos.clone().setY(z.pos.y + 0.3), 0x7a6e66, 26, 5);
+  for (const s of survivors) if (!s.dead && dist2(s.pos, z.pos) < 16 && Math.abs(s.pos.y - z.pos.y) < 2) { hurt(s, 14, z); knock(s, V3(s.pos.x - z.pos.x, 0, s.pos.z - z.pos.z), 10); }
 }
 function updateWailer(z, dt) {
   if (z.state === 'idle') {
@@ -1539,11 +1580,12 @@ function abominationAI(z, dt, t) {
     return;
   }
   if (z.ab.cd <= 0) {
-    z.ab.cd = enraged ? 3.2 : 4.5; const r = Math.random();
-    if (L < 7) { const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 7, 32), new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.25, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.position.set(z.pos.x, 0.08, z.pos.z); worldGroup.add(ring); z.ab.act = { kind: 'slam', t: 0, ring }; sfx('roar', 0.8, 0.6); return; }
-    if (r < 0.4 && L > 8) { z.ab.act = { kind: 'charge', t: 0, dir: new THREE.Vector3(t.pos.x - z.pos.x, 0, t.pos.z - z.pos.z).normalize(), hit: new Set() }; sfx('roar', 0.8, 0.9); return; }
-    if (r < 0.75) { z.ab.act = { kind: 'throw', t: 0 }; sfx('roar', 0.6, 1.1); return; }
-    z.ab.act = { kind: 'summon', t: 0 }; sfx('horde', 0.9); callout('The Abomination calls the horde!', '#ff5050'); return;
+    z.ab.cd = enraged ? 3.2 : 4.5; const r = Math.random(); const same = Math.abs(t.pos.y - z.pos.y) < 2 && !z.escPath;
+    if (L < 7 && same) { const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 7, 32), new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.25, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.position.set(z.pos.x, 0.08, z.pos.z); worldGroup.add(ring); z.ab.act = { kind: 'slam', t: 0, ring }; sfx('roar', 0.8, 0.6); return; }
+    if (r < 0.4 && L > 8 && same) { z.ab.act = { kind: 'charge', t: 0, dir: new THREE.Vector3(t.pos.x - z.pos.x, 0, t.pos.z - z.pos.z).normalize(), hit: new Set() }; sfx('roar', 0.8, 0.9); return; }
+    if (r < 0.75 && !z.escPath) { z.ab.act = { kind: 'throw', t: 0 }; sfx('roar', 0.6, 1.1); return; }
+    if (z.escPath) { z.ab.cd = 1; } else {
+    z.ab.act = { kind: 'summon', t: 0 }; sfx('horde', 0.9); callout(`${z.d.name} calls the horde!`, '#ff5050'); return; }
   }
   steer(z, t.pos, z.d.speed * (enraged ? 1.3 : 1), dt, 2.2);
   if (L < 3 && z.atkCd <= 0) { z.atkCd = 1.3; z.atkT = G.time; hurt(t, z.d.dmg, z); knock(t, new THREE.Vector3(t.pos.x - z.pos.x, 0, t.pos.z - z.pos.z), 10); shake(0.5); }
@@ -1640,7 +1682,7 @@ const STAGE1 = {
     if (checkpoint) { survivors.forEach(s => { giveWeapon(s, ['ak47', 'auto_shotgun', 'm16', 'scar'][survivors.indexOf(s)]); s.slot = 'primary'; s.inv.medkit = 'medkit'; s.inv.pills = 'pills'; }); gate.open = true; openGate(); G.checkpoint = checkpoint; zombies.forEach(z => { if (z.pos.z > checkpoint - 20) { z.dead = true; z.deathT = 2; } }); if (checkpoint <= -330) { G.jugSpawned = true; } }
     else startDoor.col.disabled = false;
     $('objective').textContent = checkpoint ? 'Continue to the evac safe room' : 'Grab weapons and leave the safe room';
-    if (!checkpoint) setTimeout(() => { if (G.running && G.stage === 1) { startDoor.col.disabled = true; openDoor(startDoor, -1); sfx('door', 0.7); $('objective').textContent = 'Reach the gas station supplies, then the gate'; } }, 3500);
+    if (!checkpoint) setTimeout(() => { if (G.running && G.stage === 1) { startDoor.col.disabled = true; openDoor(startDoor, -1); sfx('door_open', 0.9); $('objective').textContent = 'Reach the gas station supplies, then the gate'; } }, 3500);
   },
 };
 // ============================================================
@@ -1884,7 +1926,7 @@ function dressShop(kind, sd, xf, xb, xm, Y, a, b, c, seed) {
   }
 }
 // ---------- shutter logic ----------
-function closeShutter(sh) { sh.closing = true; sh.panel.done = true; sh.hp = Math.max(sh.hp, sh.maxHp * 0.6); sfx('door', 0.7, 0.7); callout(`${sh.name} shutter coming down…`, '#ffd34d'); if (G.s2.phase === 0) startShutterEvent(); }
+function closeShutter(sh) { sh.closing = true; sh.panel.done = true; sh.hp = Math.max(sh.hp, sh.maxHp * 0.6); sfx('button', 0.6); sfx('shutter', 1); callout(`${sh.name} shutter coming down…`, '#ffd34d'); if (G.s2.phase === 0) startShutterEvent(); }
 function bangShutter(sh, z, dt) {
   if (sh.prog < 0.55) return; sh.hp -= (z.d.armored ? 9 : 5) * dt; sh.bangT -= dt;
   if (sh.bangT <= 0) { sh.bangT = rand(0.35, 0.8); if (dist2(sh.panel.pos, player.pos) < 900) sfx('hit', 0.25, 0.5); sh.mesh.position.z = rand(-0.05, 0.05); }
@@ -1898,7 +1940,7 @@ function startShutterEvent() {
 function startMallFinale() {
   const D = DIFFICULTY[G.diff];
   G.s2.phase = 3; G.s2.finT = 150; G.s2.waveT = 6; G.checkpoint = 2; G.finale = true; G.s2.radioLamp.material.color.set(0x30ff60);
-  sfx('alarm', 0.6); sfx('horde', 1); G.tension = 1; shake(0.3);
+  sfx('radio', 1); setTimeout(() => G.running && sfx('alarm', 0.5), 2600); sfx('horde', 0.8); G.tension = 1; shake(0.3);
   callout('“Chopper inbound — two and a half minutes. HOLD THAT FOOD COURT!”', '#8dff9e');
 }
 function chopperArrives() {
@@ -2018,12 +2060,427 @@ const STAGE2 = {
       s.door.col.disabled = true; openDoor(s.door, -1);
     } else {
       s.door.col.disabled = false; $('objective').textContent = 'Gear up — the mall is across the parking lot';
-      setTimeout(() => { if (G.running && G.stage === 2) { s.door.col.disabled = true; openDoor(s.door, -1); sfx('door', 0.7); } }, 3500);
+      setTimeout(() => { if (G.running && G.stage === 2) { s.door.col.disabled = true; openDoor(s.door, -1); sfx('door_open', 0.9); } }, 3500);
     }
   },
 };
 
-const STAGES = { 1: STAGE1, 2: STAGE2 };
+// ============================================================
+//  STAGE 3 — MARINA BAY: SkyPark (helipad → infinity pool → sky restaurant) → lift ride →
+//  casino lockdown → canal shops → bus bay finale (call for help, shuttle bus escape)
+//  Everything is at y = 0; the SkyPark "floats" 200 m above a city & bay, the lower areas sit far east (CX).
+// ============================================================
+const S3 = { CX: 1500, LA: { x0: -2.5, x1: 2.5, z0: -153, z1: -148 }, LB: { x0: 1497.5, x1: 1502.5, z0: 0, z1: 5 }, POOL: { x0: -15.5, x1: -4, z0: -96, z1: -14 }, BUSZ: -248 };
+const inRect = (p, r, m = 0) => p.x > r.x0 - m && p.x < r.x1 + m && p.z > r.z0 - m && p.z < r.z1 + m;
+function s3Area(p) { return p.x < 700 ? 0 : p.z > -90 ? 1 : p.z > -210 ? 2 : 3; }
+const S3IDS = ['s3_sun_lounger', 's3_sky_bar', 's3_dining_table', 's3_slot_machine', 's3_roulette_table', 's3_card_table', 's3_chandelier', 's3_shuttle_bus', 's3_sampan', 's3_bus_stop', 's3_luggage_trolley', 's3_palm_planter', 's3_lift_doors', 's3_canal_bridge', 's3_boutique_kiosk', 's3_intercom_panel'];
+// ---- procedural stand-ins (swap to your Tripo GLBs automatically, same ids) ----
+const FB3 = {
+  lounger: () => grp(pm(new THREE.BoxGeometry(0.75, 0.12, 2.0), lm(0xf4f2ee), 0, 0.38, 0), pm(new THREE.BoxGeometry(0.75, 0.12, 0.7), lm(0xf4f2ee), 0, 0.62, -0.8), pm(new THREE.BoxGeometry(0.7, 0.3, 1.9), lm(0xa0703a), 0, 0.17, 0), pm(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 6), lm(0x8a6a4a), 0.7, 1.1, 0.4), pm(new THREE.ConeGeometry(1.2, 0.5, 4), lm(0xf2e6c8), 0.7, 2.25, 0.4)),
+  bar: () => grp(pm(new THREE.BoxGeometry(5, 1.1, 1.0), lm(0x6a3a22), 0, 0.55, 0), pm(new THREE.BoxGeometry(5.2, 0.08, 1.2), lm(0xeae4da), 0, 1.12, 0), pm(new THREE.BoxGeometry(5, 1.8, 0.4), lm(0x4a2a1a), 0, 1.6, -1.2), ...[0, 1, 2, 3, 4, 5, 6].map(i => pm(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 6), lm([0x3aa35a, 0xc23a2e, 0xf2c14e, 0x3f7cc9][i % 4]), -2 + i * 0.65, 2.05, -1.05))),
+  dtable: () => grp(pm(new THREE.CylinderGeometry(0.75, 0.8, 0.75, 16), lm(0xf6f2ea), 0, 0.38, 0), pm(new THREE.CylinderGeometry(0.06, 0.06, 0.2, 6), lm(0xf2c14e), 0, 0.85, 0), ...[0, 1].map(i => pm(new THREE.BoxGeometry(0.5, 0.95, 0.5), lm(0x8a5a3a), (i ? 1 : -1) * 1.1, 0.48, 0))),
+  slot: () => grp(pm(new THREE.BoxGeometry(0.9, 1.7, 0.75), lm(0xb8282a), 0, 0.85, 0), pm(new THREE.BoxGeometry(0.95, 0.3, 0.8), lm(0xf2c14e), 0, 1.85, 0), pm(new THREE.PlaneGeometry(0.62, 0.42), new THREE.MeshBasicMaterial({ map: canvasTex(64, 44, (g, w, h) => { g.fillStyle = '#fff8e0'; g.fillRect(0, 0, w, h); ['#e02a2a', '#f2c14e', '#e02a2a'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(11 + i * 21, h / 2, 7, 0, TAU); g.fill(); }); }) }), 0, 1.3, 0.38)),
+  roulette: () => grp(pm(new THREE.BoxGeometry(2.4, 0.85, 1.3), lm(0x6a3a22), 0, 0.42, 0), pm(new THREE.BoxGeometry(2.3, 0.04, 1.2), lm(0x1f7a3a), 0, 0.86, 0), pm(new THREE.CylinderGeometry(0.45, 0.45, 0.12, 20), lm(0x3a2216), -1.35, 0.9, 0), pm(new THREE.CylinderGeometry(0.33, 0.33, 0.13, 20), lm(0xc23a2e), -1.35, 0.92, 0)),
+  cards: () => grp(pm(new THREE.CylinderGeometry(1.2, 1.2, 0.85, 20, 1, false, 0, Math.PI), lm(0x6a3a22), 0, 0.42, 0), pm(new THREE.CylinderGeometry(1.12, 1.12, 0.05, 20, 1, false, 0, Math.PI), lm(0x1f7a3a), 0, 0.87, 0)),
+  chandelier: () => grp(pm(new THREE.TorusGeometry(0.9, 0.06, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffd889 }), 0, 1.2, 0), pm(new THREE.TorusGeometry(0.55, 0.05, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffe8b0 }), 0, 0.7, 0), pm(new THREE.ConeGeometry(0.6, 1.2, 10), new THREE.MeshBasicMaterial({ color: 0xfff2d0, transparent: true, opacity: 0.6 }), 0, 0.5, 0), pm(new THREE.CylinderGeometry(0.02, 0.02, 1.5, 4), lm(0xc8a040), 0, 2.0, 0)),
+  bus: () => { const g = grp(pm(new THREE.BoxGeometry(10.5, 2.6, 2.7), lm(0xf4f6f8), 0, 1.65, 0), pm(new THREE.BoxGeometry(10.55, 0.55, 2.75), lm(0x18a3a0), 0, 0.65, 0), pm(new THREE.BoxGeometry(9.2, 1.0, 2.76), lm(0x22323e), -0.4, 2.15, 0), pm(new THREE.BoxGeometry(0.1, 1.6, 2.3), lm(0x22323e), 5.27, 2.0, 0), pm(new THREE.BoxGeometry(1.1, 2.1, 0.06), lm(0x2a3a46), 3.4, 1.4, 1.36)); [[-3.6, 1.2], [-3.6, -1.2], [3.6, 1.2], [3.6, -1.2]].forEach(([x, z]) => { const w = pm(new THREE.CylinderGeometry(0.5, 0.5, 0.35, 14), lm(0x1a1a1e), x, 0.5, z); w.rotation.x = Math.PI / 2; g.add(w); }); g.add(pm(new THREE.BoxGeometry(0.1, 0.25, 0.5), new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), 5.3, 0.9, 0.9), pm(new THREE.BoxGeometry(0.1, 0.25, 0.5), new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), 5.3, 0.9, -0.9)); return g; },
+  busstop: () => grp(pm(new THREE.BoxGeometry(4.6, 0.12, 1.8), lm(0x5a6a7a), 0, 2.6, 0), pm(new THREE.BoxGeometry(4.4, 1.9, 0.06), MAT.glass, 0, 1.5, -0.8), pm(new THREE.BoxGeometry(3.0, 0.1, 0.5), lm(0xc08a4a), 0, 0.5, -0.4), ...[-2.2, 2.2].map(x => pm(new THREE.BoxGeometry(0.1, 2.6, 0.1), lm(0x5a6a7a), x, 1.3, -0.8))),
+  sampan: () => grp(pm(new THREE.BoxGeometry(1.4, 0.5, 4.4), lm(0x9a3a22), 0, 0.25, 0), pm(new THREE.BoxGeometry(1.2, 0.1, 4.0), lm(0x7a5a3a), 0, 0.45, 0), pm(new THREE.BoxGeometry(1.3, 0.1, 1.8), lm(0xb8482a), 0, 1.4, 0.2), ...[[-0.6, -0.6], [0.6, -0.6], [-0.6, 1.0], [0.6, 1.0]].map(([x, z]) => pm(new THREE.BoxGeometry(0.06, 0.9, 0.06), lm(0x6a3a22), x, 0.95, z))),
+  trolley: () => grp(pm(new THREE.BoxGeometry(1.0, 0.12, 0.6), lm(0xa0282a), 0, 0.3, 0), pm(new THREE.TorusGeometry(0.55, 0.04, 6, 14, Math.PI), lm(0xd8b040), 0, 0.35, 0), pm(new THREE.BoxGeometry(0.8, 0.5, 0.45), lm(0x6a4a2a), 0, 0.6, 0), pm(new THREE.BoxGeometry(0.6, 0.4, 0.4), lm(0x3f6aa8), 0, 1.05, 0)),
+  palm: () => grp(pm(new THREE.BoxGeometry(1.3, 0.8, 1.3), lm(0xd8d2c6), 0, 0.4, 0), pm(new THREE.CylinderGeometry(0.1, 0.16, 2.6, 7), lm(0x8a6a44), 0, 2.0, 0), ...[0, 1, 2, 3, 4].map(i => { const f = pm(new THREE.ConeGeometry(0.35, 1.8, 4), lm(0x3aa35a), Math.cos(i * 1.26) * 0.7, 3.2, Math.sin(i * 1.26) * 0.7); f.rotation.set(Math.sin(i * 1.26) * 1.1, 0, -Math.cos(i * 1.26) * 1.1); return f; })),
+  liftdoor: () => grp(pm(new THREE.BoxGeometry(3.4, 3.4, 0.3), lm(0xc8a050), 0, 1.7, 0), pm(new THREE.BoxGeometry(2.6, 2.9, 0.32), lm(0x9aa3ad), 0, 1.45, 0)),
+  kiosk: () => grp(pm(new THREE.BoxGeometry(2.0, 1.0, 1.1), lm(0xf4eee4), 0, 0.5, 0), pm(new THREE.BoxGeometry(2.1, 0.08, 1.2), lm(0xd8b040), 0, 1.02, 0), pm(new THREE.BoxGeometry(1.8, 1.2, 0.5), MAT.glass, 0, 1.65, -0.25), ...[0, 1, 2].map(i => pm(new THREE.BoxGeometry(0.35, 0.3, 0.2), lm([0xe86aa8, 0xc23a2e, 0x7a5cc8][i]), -0.5 + i * 0.5, 1.2, 0))),
+  intercom: () => grp(pm(new THREE.BoxGeometry(0.9, 1.1, 0.25), lm(0xf2c11e), 0, 1.4, 0), pm(new THREE.BoxGeometry(0.25, 0.6, 0.12), lm(0xc23a2e), -0.22, 1.45, 0.15), pm(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), lm(0xd02020), 0.2, 1.3, 0.16), pm(new THREE.BoxGeometry(0.12, 0.9, 0.12), lm(0x5a5a62), 0, 0.45, 0)),
+};
+FB3.slot.rot = 0;
+const sp3 = (id, x, z, rot, fit, fb, col) => { const h = mallProp(id, x, 0, z, rot, fit, fb); if (col) colliders.push(Object.assign({ y0: 0 }, col)); return h; };
+function s3Mats() {
+  MAT.deck = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#b98a5a'; g.fillRect(0, 0, w, h); for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#ad7e50' : '#c4966a'; g.fillRect(0, i * 16, w, 15); g.fillStyle = 'rgba(60,30,10,.35)'; g.fillRect(0, i * 16 + 15, w, 1); g.fillRect((i * 37) % w, i * 16, 1, 16); } }, [8, 40]) });
+  MAT.water = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#2ab0e0'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2; for (let i = 0; i < 26; i++) { const x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 8, y - 5, x + 16, y); g.stroke(); } }, [3, 20]), emissive: 0x0a4a6a, transparent: true, opacity: 0.86 });
+  MAT.carpet = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#7a1622'; g.fillRect(0, 0, w, h); g.strokeStyle = '#d8a840'; g.lineWidth = 3; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const x = i * 64 + 32, y = j * 64 + 32; g.beginPath(); g.arc(x, y, 18, 0, TAU); g.stroke(); g.beginPath(); g.moveTo(x - 30, y); g.lineTo(x, y - 30); g.lineTo(x + 30, y); g.lineTo(x, y + 30); g.closePath(); g.stroke(); } }, [16, 24]) });
+  MAT.marble = new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#efe9df'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(150,130,110,.35)'; for (let i = 0; i < 10; i++) { g.beginPath(); g.moveTo(Math.random() * w, 0); g.bezierCurveTo(Math.random() * w, h / 3, Math.random() * w, h * 2 / 3, Math.random() * w, h); g.stroke(); } g.strokeStyle = '#cfc6b8'; g.lineWidth = 2; g.strokeRect(0, 0, w, h); }, [10, 30]) });
+  MAT.gold = lm(0xc8a050); MAT.casinoWall = lm(0x4a1a2a); MAT.creamWall = lm(0xeee6d8); MAT.glassWall = new THREE.MeshLambertMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+  MAT.railGlass = new THREE.MeshLambertMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.3, depthWrite: false }); MAT.railTop = lm(0xc8ccd2);
+}
+// invisible boundary (keeps everyone on the deck / in bounds)
+const s3Wall = (x0, x1, z0, z1, h = 40) => wallXZ(x0, x1, z0, z1, 0, h, null, { noclimb: true, nobullet: true });
+function floorPlane(x, z, w, d, mat, y = 0.012) { const m = pm(new THREE.PlaneGeometry(w, d), mat, x, y, z); m.rotation.x = -Math.PI / 2; worldGroup.add(m); return m; }
+function liftDoors(cx, z, face) { // two sliding panels; face +1 = opens toward +z
+  const L = pm(new THREE.BoxGeometry(2.5, 3.0, 0.14), lm(0xb8c0c8), cx - 1.25, 1.5, z), R = pm(new THREE.BoxGeometry(2.5, 3.0, 0.14), lm(0xb8c0c8), cx + 1.25, 1.5, z);
+  worldGroup.add(L, R, pm(new THREE.BoxGeometry(5.8, 0.5, 0.3), MAT.gold, cx, 3.25, z + face * 0.02));
+  const col = wallXZ(cx - 2.5, cx + 2.5, z - 0.12, z + 0.12, 0, 3.2, null, { noclimb: true });
+  return { L, R, col, cx, k: 0, open: false };
+}
+function floorSign(x, z, face) { // floor indicator above a lift
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48; const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const m = pm(new THREE.PlaneGeometry(1.4, 0.52), new THREE.MeshBasicMaterial({ map: t }), x, 3.9, z + face * 0.2); if (face < 0) m.rotation.y = Math.PI; worldGroup.add(m);
+  const o = { cv, t, last: null, set(txt) { if (txt === this.last) return; this.last = txt; const g = cv.getContext('2d'); g.fillStyle = '#120a0a'; g.fillRect(0, 0, 128, 48); g.fillStyle = '#ff5a3a'; g.font = 'bold 34px monospace'; g.textAlign = 'center'; g.fillText(txt, 64, 36); t.needsUpdate = true; } };
+  o.set('57'); return o;
+}
+
+function buildSkyPark() {
+  const s = G.s3;
+  // ---- the city & bay 200 m below (the "you are on top of the world" view) ----
+  const bay = pm(new THREE.PlaneGeometry(1800, 1800), new THREE.MeshLambertMaterial({ color: 0x1a3a5a, emissive: 0x081828 }), 0, -200, -70); bay.rotation.x = -Math.PI / 2; worldGroup.add(bay);
+  const land = pm(new THREE.PlaneGeometry(900, 500), lm(0x2a3a2e), 0, -199.5, 300); land.rotation.x = -Math.PI / 2; worldGroup.add(land);
+  for (let i = 0; i < 3; i++) { const t = pm(new THREE.BoxGeometry(26, 200, 22), MAT.bld[1 + i], 0, -101.6, -18 - i * 52); t.rotation.y = 0.04 * (i - 1); worldGroup.add(t); } // the three hotel towers under the SkyPark
+  for (let i = 0; i < 70; i++) { const a = rand(0, TAU), r = rand(140, 520); const x = Math.cos(a) * r, z = -70 + Math.sin(a) * r; if (z < -260 && Math.abs(x) < 220) continue; const h = rand(40, 170); const b = pm(new THREE.BoxGeometry(rand(16, 34), h, rand(16, 34)), MAT.bld[(Math.random() * MAT.bld.length) | 0], x, -200 + h / 2, z); worldGroup.add(b); }
+  for (let i = 0; i < 9; i++) { const x = -160 + i * 18 + rand(-4, 4), z = -330 + rand(-20, 20), h = rand(28, 48); worldGroup.add(pm(new THREE.CylinderGeometry(0.8, 1.6, h, 7), lm(0x5a3a78), x, -200 + h / 2, z), pm(new THREE.CylinderGeometry(7, 2, 3, 10, 1, true), new THREE.MeshBasicMaterial({ color: [0xb040ff, 0xff40a0, 0x40c0ff][i % 3], side: THREE.DoubleSide }), x, -200 + h, z)); } // supertree grove
+  const ferris = new THREE.Mesh(new THREE.TorusGeometry(40, 1.2, 6, 40), new THREE.MeshBasicMaterial({ color: 0xffe0a0 })); ferris.position.set(230, -150, -150); ferris.rotation.y = Math.PI / 2.4; worldGroup.add(ferris);
+  // ---- deck ----
+  floorPlane(0, -70, 34, 168, MAT.deck);
+  worldGroup.add(pm(new THREE.BoxGeometry(36, 3, 172), lm(0xe8e2d6), 0, -1.55, -70));
+  const P = S3.POOL; s.pool = floorPlane((P.x0 + P.x1) / 2 - 0.5, (P.z0 + P.z1) / 2, P.x1 - P.x0 + 1, P.z1 - P.z0, MAT.water, 0.05);
+  worldGroup.add(pm(new THREE.BoxGeometry(0.3, 0.12, P.z1 - P.z0), MAT.marble, P.x1, 0.06, (P.z0 + P.z1) / 2), pm(new THREE.BoxGeometry(P.x1 - P.x0 + 1, 0.12, 0.3), MAT.marble, (P.x0 + P.x1) / 2, 0.06, P.z0), pm(new THREE.BoxGeometry(P.x1 - P.x0 + 1, 0.12, 0.3), MAT.marble, (P.x0 + P.x1) / 2, 0.06, P.z1));
+  railX(-16.6, 12, -104, 0); railX(16.6, 12, -104, 0); railZ(12, -16.6, 16.6, 0);
+  s3Wall(-24, -16.75, -160, 20); s3Wall(16.75, 24, -160, 20); s3Wall(-24, 24, 12.2, 20);
+  // helipad (the chopper drops you here)
+  const pad = pm(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#3a3a44'; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, TAU); g.fill(); g.strokeStyle = '#ffd34d'; g.lineWidth = 12; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 14, 0, TAU); g.stroke(); g.fillStyle = '#fff'; g.font = '900 150px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('H', w / 2, h / 2 + 8); }) }), 6, 0.03, 4); pad.rotation.x = -Math.PI / 2; worldGroup.add(pad);
+  s.chopper = { g: mallProp('m_helicopter', 6, 0, 4, Math.PI, { h: 4.4, rot: -Math.PI / 2, lod: false, onGLB: (hd, inner, sz) => rotorFX(hd, sz) }, chopperModel), t: 0 };
+  // loungers facing the pool, palms & garden beds on the city side, sky bar
+  for (let z = -20; z >= -92; z -= 6) sp3('s3_sun_lounger', -2, z, -Math.PI / 2, { w: 2.1, lod: 40 }, FB3.lounger, { x0: -2.45, x1: -1.55, z0: z - 1.05, z1: z + 1.05, h: 0.55 });
+  for (let z = -18; z >= -96; z -= 13) { sp3('s3_palm_planter', 6, z, rand(0, 6), { h: 3.6, lod: 50 }, FB3.palm, { x0: 5.35, x1: 6.65, z0: z - 0.65, z1: z + 0.65, h: 0.8 }); addBox(13.5, 0, z - 6, 5, 0.9, 4, lm(0x3a7a3a)); }
+  sp3('s3_sky_bar', 12, -58, -Math.PI / 2, { w: 5.2 }, FB3.bar, { x0: 10.9, x1: 13.1, z0: -60.7, z1: -55.3, h: 1.15 });
+  [[3, -40], [3, -78], [10, -36]].forEach(([x, z]) => sp3('s3_luggage_trolley', x, z, rand(0, 6), { h: 1.8 }, FB3.trolley, { x0: x - 0.6, x1: x + 0.6, z0: z - 0.4, z1: z + 0.4, h: 1.0 }));
+  // ---- sky restaurant (glass box at the north end) ----
+  const Y = 4.2;
+  wallXZ(-16.6, -3, -104.2, -103.8, 0, Y, MAT.glassWall, { nobullet: true }); wallXZ(3, 16.6, -104.2, -103.8, 0, Y, MAT.glassWall, { nobullet: true }); wallXZ(-3, 3, -104.2, -103.8, 3.2, Y, MAT.gold);
+  wallXZ(-17, -16.6, -153, -104, 0, Y, MAT.glassWall, { nobullet: true }); wallXZ(16.6, 17, -153, -104, 0, Y, MAT.glassWall, { nobullet: true });
+  const roof = pm(new THREE.BoxGeometry(34, 0.3, 50), lm(0xf4f0e8), 0, Y + 0.15, -128.5); worldGroup.add(roof);
+  floorPlane(0, -120, 33, 32, MAT.marble, 0.02);
+  const sg = pm(new THREE.PlaneGeometry(8, 1.1), new THREE.MeshBasicMaterial({ map: signTex('SKY RESTAURANT', '#1a2a3a', '#ffd889') }), 0, 3.7, -103.6); worldGroup.add(sg);
+  for (const x of [-12, -7, 7, 12]) for (const z of [-110, -116, -122]) sp3('s3_dining_table', x, z, rand(0, 6), { w: 2.4, lod: 30 }, FB3.dtable, { x0: x - 0.8, x1: x + 0.8, z0: z - 0.8, z1: z + 0.8, h: 0.8 });
+  sp3('s3_sky_bar', -13.5, -129, Math.PI / 2, { w: 5.2 }, FB3.bar, { x0: -14.6, x1: -12.4, z0: -131.7, z1: -126.3, h: 1.15 });
+  // kitchen (the Gourmand's lair)
+  wallXZ(6, 6.3, -136, -132, 0, Y, MAT.creamWall); wallXZ(6, 6.3, -127, -124, 0, Y, MAT.creamWall); wallXZ(6, 16.6, -124.3, -124, 0, Y, MAT.creamWall);
+  addBox(11, 0, -134.5, 9, 1.0, 1.0, MAT.metal); addBox(15.6, 0, -129, 1.0, 1.0, 8, MAT.metal); addBox(10.5, 0, -129.5, 3, 1.0, 1.4, MAT.metal);
+  // ---- lift lobby ----
+  wallXZ(-17, -3, -136.3, -136, 0, Y, MAT.creamWall); wallXZ(3, 17, -136.3, -136, 0, Y, MAT.creamWall);
+  wallXZ(-8.3, -8, -153, -136, 0, Y, MAT.creamWall); wallXZ(8, 8.3, -153, -136, 0, Y, MAT.creamWall);
+  wallXZ(-8, -2.5, -148.3, -148, 0, Y, MAT.marble); wallXZ(2.5, 8, -148.3, -148, 0, Y, MAT.marble); wallXZ(-2.5, 2.5, -148.3, -148, 3.2, Y, MAT.marble);
+  wallXZ(-2.8, -2.5, -153, -148, 0, Y, MAT.gold); wallXZ(2.5, 2.8, -153, -148, 0, Y, MAT.gold); wallXZ(-2.8, 2.8, -153.3, -153, 0, Y, MAT.gold); // cabin
+  floorPlane(0, -142, 16, 12, MAT.marble, 0.02); floorPlane(0, -150.5, 5, 5, MAT.carpet, 0.03);
+  s3Wall(-24, 24, -160, -153.3);
+  s.liftA = liftDoors(0, -148.15, 1); s.indA = floorSign(0, -148.15, 1);
+  [-5.3, 5.3].forEach(x => mallProp('s3_lift_doors', x, 0, -147.9, 0, { h: 3.4, lod: 30 }, FB3.liftdoor));
+  mallProp('s3_intercom_panel', 3.5, 0, -147.7, 0, { h: 1.9 }, FB3.intercom);
+  interactables.push({ pos: V3(3.5, 0, -146.6), kind: 'lift', hold: 1.5, label: 'Call the lift (it takes a while — HOLD THE LOBBY!)', avail: () => s.phase >= 1 && s.phase < 2, onUse: () => s3CallLift() });
+  mallLight(0, 3.6, -118, 0xffe0b0, 16, 26); mallLight(0, 3.6, -143, 0xfff0d8, 10, 16);
+  const R = addRoom({ x0: -17, x1: 17, z0: -153.3, z1: -104, y0: 0, y1: 4, parent: null, doors: [{ din: V3(0, 0, -106.5), dout: V3(0, 0, -101) }] }); s.resto = R;
+}
+
+function buildCasino() {
+  const s = G.s3, C = S3.CX, H = 8;
+  floorPlane(C, -45, 60, 90, MAT.carpet);
+  const ceil = pm(new THREE.PlaneGeometry(60, 90), lm(0x2a0e16), C, H, -45); ceil.rotation.x = Math.PI / 2; worldGroup.add(ceil);
+  for (let z = -10; z >= -80; z -= 14) worldGroup.add(pm(new THREE.BoxGeometry(60, 0.25, 0.4), MAT.gold, C, H - 0.12, z));
+  // shell
+  wallXZ(C - 30.6, C - 30, -90, -70, 0, H, MAT.casinoWall); wallXZ(C - 30.6, C - 30, -64, 0.3, 0, H, MAT.casinoWall); wallXZ(C + 30, C + 30.6, -90, -66, 0, H, MAT.casinoWall); wallXZ(C + 30, C + 30.6, -60, 0.3, 0, H, MAT.casinoWall);
+  wallXZ(C - 30, C - 2.5, 0, 0.3, 0, H, MAT.casinoWall); wallXZ(C + 2.5, C + 30, 0, 0.3, 0, H, MAT.casinoWall); wallXZ(C - 2.5, C + 2.5, 0, 0.3, 3.2, H, MAT.casinoWall);
+  wallXZ(C - 30, C - 6, -90.3, -90, 0, H, MAT.casinoWall); wallXZ(C + 6, C + 30, -90.3, -90, 0, H, MAT.casinoWall); wallXZ(C - 6, C + 6, -90.3, -90, 4.2, H, MAT.gold);
+  // lift cabin behind the north wall
+  wallXZ(C - 2.8, C - 2.5, 0, 5, 0, 4, MAT.gold); wallXZ(C + 2.5, C + 2.8, 0, 5, 0, 4, MAT.gold); wallXZ(C - 2.8, C + 2.8, 5, 5.3, 0, 4, MAT.gold); floorPlane(C, 2.5, 5, 5, MAT.carpet, 0.03);
+  worldGroup.add(pm(new THREE.BoxGeometry(5.6, 0.2, 5.4), MAT.gold, C, 4.1, 2.6));
+  s.liftB = liftDoors(C, 0.15, -1); s.indB = floorSign(C, 0.15, -1); s.indB.set('B1');
+  [C - 5.3, C + 5.3].forEach(x => mallProp('s3_lift_doors', x, 0, -0.1, Math.PI, { h: 3.4, lod: 30 }, FB3.liftdoor));
+  // exit gate (locked down)
+  s.gate = wallXZ(C - 6, C + 6, -90.2, -89.8, 0, 4.2, new THREE.MeshLambertMaterial({ map: MAT.fence.map.clone(), transparent: true, alphaTest: 0.3, color: 0xd8b040, side: THREE.DoubleSide }), { noclimb: true, nobullet: true });
+  s.gate.mesh.material.map.repeat.set(6, 2.1); s.gate.mesh.material.map.needsUpdate = true;
+  const ex = pm(new THREE.PlaneGeometry(5, 0.9), new THREE.MeshBasicMaterial({ map: signTex('EXIT · THE SHOPPES', '#0e5a3a') }), C, 4.8, -89.75); worldGroup.add(ex);
+  const cs = pm(new THREE.PlaneGeometry(14, 2.2), new THREE.MeshBasicMaterial({ map: signTex('★ GRAND CASINO ★', '#4a1a2a', '#ffd889', 768, 120) }), C, 6.4, -0.2); cs.rotation.y = Math.PI; worldGroup.add(cs);
+  // slot rows (each row is one solid block; machines face the aisles)
+  for (const sd of [-1, 1]) for (const r of [0, 1]) {
+    const x = C + sd * (13 + r * 7);
+    colliders.push({ x0: x - 0.75, x1: x + 0.75, z0: -44, z1: -12, y0: 0, h: 1.9 });
+    for (let z = -13; z >= -43; z -= 2.6) { mallProp('s3_slot_machine', x - 0.36, 0, z, -Math.PI / 2, { h: 1.9, lod: 26 }, FB3.slot); mallProp('s3_slot_machine', x + 0.36, 0, z, Math.PI / 2, { h: 1.9, lod: 26 }, FB3.slot); }
+  }
+  // gaming tables in the middle
+  [[-5, -24, 'r'], [5, -24, 'r'], [-5, -38, 'c'], [5, -38, 'c'], [-5, -52, 'r'], [5, -52, 'c'], [-14, -58, 'c'], [14, -58, 'r']].forEach(([dx, z, k]) => {
+    const x = C + dx; if (k === 'r') sp3('s3_roulette_table', x, z, 0, { w: 2.8, lod: 34 }, FB3.roulette, { x0: x - 1.4, x1: x + 1.4, z0: z - 0.7, z1: z + 0.7, h: 0.95 });
+    else sp3('s3_card_table', x, z, Math.PI, { w: 2.6, lod: 34 }, FB3.cards, { x0: x - 1.25, x1: x + 1.25, z0: z - 0.7, z1: z + 0.7, h: 0.95 });
+  });
+  // cashier cage
+  addBox(C, 0, -74, 14, 1.1, 1.2, MAT.gold); addBox(C, 1.1, -74, 14, 2.2, 0.1, new THREE.MeshLambertMaterial({ map: MAT.fence.map, transparent: true, alphaTest: 0.3, color: 0xd8b040, side: THREE.DoubleSide }), false);
+  // chandeliers
+  [[-10, -20], [10, -20], [0, -45], [-10, -64], [10, -64]].forEach(([dx, z]) => mallProp('s3_chandelier', C + dx, H - 2.8, z, 0, { h: 2.6, lod: 60 }, FB3.chandelier));
+  // restaurant (east)
+  wallXZ(C + 30, C + 50, -50.3, -50, 0, 4.4, MAT.creamWall); wallXZ(C + 30, C + 50, -80.3, -80, 0, 4.4, MAT.creamWall); wallXZ(C + 50, C + 50.3, -80, -50, 0, 4.4, MAT.creamWall);
+  floorPlane(C + 40, -65, 20, 30, MAT.marble, 0.015);
+  const rs = pm(new THREE.PlaneGeometry(4.6, 0.85), new THREE.MeshBasicMaterial({ map: signTex('JADE PALACE', '#1f6a4a') }), C + 29.6, 3.6, -63); rs.rotation.y = -Math.PI / 2; worldGroup.add(rs);
+  [[36, -56], [42, -56], [36, -70], [42, -70], [36, -63], [44, -63]].forEach(([dx, z]) => sp3('s3_dining_table', C + dx, z, rand(0, 6), { w: 2.4, lod: 30 }, FB3.dtable, { x0: C + dx - 0.8, x1: C + dx + 0.8, z0: z - 0.8, z1: z + 0.8, h: 0.8 }));
+  addBox(C + 48.5, 0, -65, 1.2, 1.0, 10, MAT.counter);
+  // security office (west)
+  wallXZ(C - 48, C - 30, -58.3, -58, 0, 4.4, MAT.creamWall); wallXZ(C - 48, C - 30, -78.3, -78, 0, 4.4, MAT.creamWall); wallXZ(C - 48.3, C - 48, -78, -58, 0, 4.4, MAT.creamWall);
+  floorPlane(C - 39, -68, 18, 20, lm(0x5a5f68), 0.015);
+  const os = pm(new THREE.PlaneGeometry(4.2, 0.8), new THREE.MeshBasicMaterial({ map: signTex('SECURITY', '#24324a') }), C - 29.6, 3.6, -67); os.rotation.y = Math.PI / 2; worldGroup.add(os);
+  for (let i = 0; i < 4; i++) { const mon = pm(new THREE.PlaneGeometry(1.2, 0.8), new THREE.MeshBasicMaterial({ color: [0x3a8aff, 0x30c080, 0x3a8aff, 0xff6060][i] }), C - 47.8, 2.2 + (i > 1 ? 0.9 : 0), -66 - (i % 2) * 1.4); mon.rotation.y = Math.PI / 2; worldGroup.add(mon); }
+  addBox(C - 46.5, 0, -66.7, 1.4, 1.0, 4, MAT.dark);
+  mallProp('s3_intercom_panel', C - 47.7, 0, -74, Math.PI / 2, { h: 1.9 }, FB3.intercom);
+  s.secLamp = pm(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3030 }), C - 47.6, 2.4, -74); worldGroup.add(s.secLamp);
+  interactables.push({ pos: V3(C - 46.4, 0, -74), kind: 'override', hold: 2.5, label: 'Security override: unlock the casino exit (alarm!)', avail: () => s.phase === 5, onUse: () => s3Override() });
+  mallLight(C, 6.5, -25, 0xffd8a0, 18, 40); mallLight(C, 6.5, -62, 0xffc890, 18, 40);
+  // nav: hall with lift & exit doors, plus the two side rooms
+  const hall = addRoom({ x0: C - 30, x1: C + 30, z0: -90, z1: 0, y0: 0, y1: 8, parent: null, doors: [{ din: V3(C, 0, -87.5), dout: V3(C, 0, -93), isOpen: () => s.exitOpen }] });
+  addRoom({ x0: C + 30, x1: C + 50, z0: -80, z1: -50, y0: 0, y1: 4.4, parent: hall, doors: [{ din: V3(C + 32.5, 0, -63), dout: V3(C + 27.5, 0, -63) }] });
+  addRoom({ x0: C - 48, x1: C - 30, z0: -78, z1: -58, y0: 0, y1: 4.4, parent: hall, doors: [{ din: V3(C - 32.5, 0, -67), dout: V3(C - 27.5, 0, -67) }] });
+}
+
+function buildShops() {
+  const s = G.s3, C = S3.CX, H = 9;
+  floorPlane(C, -150, 40, 120, MAT.marble);
+  wallXZ(C - 20.4, C - 20, -210, -90, 0, H, MAT.creamWall); wallXZ(C + 20, C + 20.4, -210, -90, 0, H, MAT.creamWall);
+  wallXZ(C - 20, C - 6, -210.3, -210, 0, H, MAT.creamWall); wallXZ(C + 6, C + 20, -210.3, -210, 0, H, MAT.creamWall); wallXZ(C - 6, C + 6, -210.3, -210, 4.2, H, MAT.creamWall);
+  const sky = pm(new THREE.PlaneGeometry(40, 120), new THREE.MeshLambertMaterial({ color: 0xcfeaff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }), C, H, -150); sky.rotation.x = Math.PI / 2; worldGroup.add(sky);
+  for (let z = -95; z >= -205; z -= 6) worldGroup.add(pm(new THREE.BoxGeometry(40, 0.3, 0.25), MAT.gold, C, H - 0.1, z));
+  // canal: water strip, railings with gaps at the three bridges
+  const canal = floorPlane(C, -150, 8, 108, MAT.water, 0.04); s.canal = canal;
+  const BR = [-118, -152, -186]; s.bridges = BR;
+  const gaps = BR.map(z => [z - 2, z + 2]);
+  railXgaps(C - 4, -96, -204, 0, gaps); railXgaps(C + 4, -96, -204, 0, gaps); railZ(-96, C - 4, C + 4, 0); railZ(-204, C - 4, C + 4, 0);
+  BR.forEach(z => { railZ(z + 2.1, C - 4, C + 4, 0); railZ(z - 2.1, C - 4, C + 4, 0); floorPlane(C, z, 8, 4, MAT.marble, 0.06); mallProp('s3_canal_bridge', C, 0, z, Math.PI / 2, { w: 8.6, lod: 60, onGLB: (hd, inner) => { inner.scale.y = 0.35; } }, () => grp(pm(new THREE.BoxGeometry(8, 0.25, 4), MAT.marble, 0, 0.12, 0))); });
+  [[-100], [-135], [-170], [-199]].forEach(([z], i) => mallProp('s3_sampan', C + (i % 2 ? 1 : -1) * 0.6, 0, z, i * 0.2, { w: 4.6, rot: Math.PI / 2, lod: 50 }, FB3.sampan));
+  // boutiques along both walls
+  const NAMES = ['LUXE', 'ORCHID', 'JADE & CO', 'SILK ROAD', 'TIMEPIECE', 'KOPI BAR', 'PERFUMERIE', 'GELATO', 'LEATHER', 'PEARL', 'SNEAKS', 'TEA HOUSE'];
+  const COLS = ['#2a2a32', '#a0306a', '#1f6a4a', '#8a4a1a', '#24324a', '#6b4a32', '#7a3aa0', '#e07a9a', '#5a3a2a', '#3a6a8a', '#c23a2e', '#3a7a3a'];
+  let n = 0;
+  for (const sd of [-1, 1]) for (let z = -98; z > -206; z -= 18) {
+    const x = C + sd * 19.75; const w = pm(new THREE.PlaneGeometry(14, 4), MAT.glass, x, 2.1, z - 9); w.rotation.y = -sd * Math.PI / 2; worldGroup.add(w);
+    const sg = pm(new THREE.PlaneGeometry(6, 1.0), new THREE.MeshBasicMaterial({ map: signTex(NAMES[n % 12], COLS[n % 12]) }), x - sd * 0.1, 4.8, z - 9); sg.rotation.y = -sd * Math.PI / 2; worldGroup.add(sg);
+    const inside = pm(new THREE.PlaneGeometry(14, 4), new THREE.MeshBasicMaterial({ map: productTex(n % 6) }), x + sd * 0.15, 2.1, z - 9); inside.rotation.y = -sd * Math.PI / 2; worldGroup.add(inside); n++;
+  }
+  for (const sd of [-1, 1]) for (const z of [-104, -134, -164, -196]) { const x = C + sd * 12; sp3('s3_boutique_kiosk', x, z + (sd > 0 ? 8 : 0), sd < 0 ? Math.PI / 2 : -Math.PI / 2, { w: 2.2, lod: 40 }, FB3.kiosk, { x0: x - 0.6, x1: x + 0.6, z0: z + (sd > 0 ? 8 : 0) - 1.1, z1: z + (sd > 0 ? 8 : 0) + 1.1, h: 1.05 }); }
+  for (const sd of [-1, 1]) for (const z of [-112, -146, -180]) sp3('s3_palm_planter', C + sd * 6.5, z, rand(0, 6), { h: 3.6, lod: 50 }, FB3.palm, { x0: C + sd * 6.5 - 0.65, x1: C + sd * 6.5 + 0.65, z0: z - 0.65, z1: z + 0.65, h: 0.8 });
+  [[-9, -125], [10, -158], [-13, -190]].forEach(([dx, z]) => sp3('s3_luggage_trolley', C + dx, z, rand(0, 6), { h: 1.8 }, FB3.trolley, { x0: C + dx - 0.6, x1: C + dx + 0.6, z0: z - 0.4, z1: z + 0.4, h: 1.0 }));
+  mallLight(C, 7.5, -150, 0xfff0d8, 18, 60);
+  // nav: each canal bank is a room; bridges are the doors between them
+  addRoom({ x0: C - 20, x1: C - 4, z0: -204, z1: -96, y0: 0, y1: 9, parent: null, doors: [...BR.map(z => ({ din: V3(C - 5.5, 0, z), dout: V3(C + 5.5, 0, z) })), { din: V3(C - 8, 0, -99), dout: V3(C, 0, -93) }, { din: V3(C - 8, 0, -201), dout: V3(C, 0, -207) }] });
+}
+
+function buildBusBay() {
+  const s = G.s3, C = S3.CX, BZ = S3.BUSZ;
+  const night = pm(new THREE.PlaneGeometry(260, 130), MAT.asphalt, C, 0, -275); night.rotation.x = -Math.PI / 2; worldGroup.add(night);
+  const sw = pm(new THREE.BoxGeometry(80, 0.16, 12), MAT.sidewalk, C, 0.08, -216); worldGroup.add(sw);
+  for (let x = C - 38; x <= C + 38; x += 6) { const l = pm(new THREE.PlaneGeometry(3, 0.15), MAT.line, x, 0.015, -238); l.rotation.x = -Math.PI / 2; worldGroup.add(l); }
+  const bay = pm(new THREE.PlaneGeometry(600, 300), new THREE.MeshLambertMaterial({ color: 0x14284a, emissive: 0x06101e }), C, -0.6, -440); bay.rotation.x = -Math.PI / 2; worldGroup.add(bay);
+  // building facade above the shops exit + the three towers looming over the driveway
+  worldGroup.add(pm(new THREE.BoxGeometry(80, 40, 2), MAT.bld[1], C, 29, -209.5));
+  for (let i = 0; i < 3; i++) worldGroup.add(pm(new THREE.BoxGeometry(22, 190, 20), MAT.bld[1 + i], C - 50 + i * 50, 145, -150));
+  worldGroup.add(pm(new THREE.BoxGeometry(170, 6, 34), lm(0xe8e2d6), C, 243, -150));
+  for (let i = 0; i < 16; i++) { const h = rand(30, 90), x = C + rand(-160, 160), z = rand(-420, -340); worldGroup.add(pm(new THREE.BoxGeometry(rand(14, 28), h, rand(14, 28)), MAT.bld[(Math.random() * MAT.bld.length) | 0], x, h / 2 - 0.6, z)); }
+  // bounds
+  s3Wall(C - 44, C - 40, -300, -210); s3Wall(C + 40, C + 44, -300, -210); s3Wall(C - 44, C + 44, -290, -286);
+  addBox(C, 0, -284, 80, 1.0, 0.6, MAT.concrete);
+  // dressing
+  sp3('s3_bus_stop', C + 14, -224, 0, { w: 4.8 }, FB3.busstop, { x0: C + 11.8, x1: C + 16.2, z0: -225.1, z1: -224.6, h: 2.6 });
+  for (const x of [-34, -22, 22, 34]) sp3('s3_palm_planter', C + x, -218, rand(0, 6), { h: 3.8, lod: 60 }, FB3.palm, { x0: C + x - 0.65, x1: C + x + 0.65, z0: -218.65, z1: -217.35, h: 0.8 });
+  car(C - 26, -268, 0.2); car(C + 24, -272, -0.15); car(C - 8, -276, Math.PI / 2 + 0.2); car(C + 30, -232, Math.PI / 2);
+  mallProp('m_barricade', C - 16, 0, -230, 0, { w: 2.3 }, FB.barricade); colliders.push({ x0: C - 17.1, x1: C - 14.9, z0: -230.6, z1: -229.4, y0: 0, h: 1.0 });
+  mallProp('m_barricade', C + 6, 0, -228, 0.2, { w: 2.3 }, FB.barricade); colliders.push({ x0: C + 4.9, x1: C + 7.1, z0: -228.6, z1: -227.4, y0: 0, h: 1.0 });
+  lamp(C - 30, -240, true); lamp(C + 30, -240, true);
+  // emergency intercom + the shuttle bus (parked off-screen until called)
+  mallProp('s3_intercom_panel', C - 12, 0, -212, 0, { h: 1.9 }, FB3.intercom);
+  s.callLamp = pm(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3030 }), C - 12, 2.1, -211.8); worldGroup.add(s.callLamp);
+  interactables.push({ pos: V3(C - 12, 0, -213.4), kind: 'radio', hold: 2, label: 'Emergency intercom: call for help (starts the FINALE!)', avail: () => s.phase === 8, onUse: () => s3CallBus() });
+  s.bus = { g: mallProp('s3_shuttle_bus', C - 90, -50, BZ, 0, { w: 11, lod: false }, FB3.bus), t: -1, col: { x0: C - 5.6, x1: C + 5.6, z0: BZ - 1.5, z1: BZ + 1.5, y0: 0, h: 3.2, disabled: true } };
+  colliders.push(s.bus.col);
+  s.bus.driver = makeBillboard('bus_driver', 1.5); s.bus.driver.root.visible = false;
+  mallLight(C, 6, -225, 0xffd8a8, 14, 40);
+}
+
+function buildStage3() {
+  buildMaterials(); s3Mats(); NAV.FH = 1000;
+  G.s3 = { phase: 0, t: 0, eta: 0, finT: 0, exitOpen: false, introT: 0, ride: 0, spawns: [[], [], [], []] };
+  buildSkyPark(); buildCasino(); buildShops(); buildBusBay();
+  const SP = G.s3.spawns, C = S3.CX;
+  SP[0].push(V3(-12, 0, 8), V3(12, 0, 9), V3(14, 0, -28), V3(14, 0, -70), V3(-1, 0, -98), V3(13, 0, -100), V3(-13, 0, -100), V3(12, 0, -131), V3(-12, 0, -133), V3(14, 0, -46), V3(-6, 0, -10));
+  SP[1].push(V3(C - 27, 0, -4), V3(C + 27, 0, -4), V3(C - 27, 0, -86), V3(C + 27, 0, -86), V3(C + 45, 0, -76), V3(C + 45, 0, -54), V3(C - 27, 0, -45), V3(C + 27, 0, -45), V3(C, 0, -84));
+  for (let z = -98; z >= -204; z -= 14) SP[2].push(V3(C - 18, 0, z), V3(C + 18, 0, z));
+  for (let z = -226; z >= -282; z -= 12) SP[3].push(V3(C - 38, 0, z), V3(C + 38, 0, z)); SP[3].push(V3(C - 20, 0, -282), V3(C + 20, 0, -282), V3(C, 0, -282));
+  ['gourmand', 'pitboss', 'tourist', 'chef', 'dealer', 'bellhop', 'lifeguard', 'waiter', ...S3IDS].forEach(id => tryGLB(id));
+}
+
+// ---------- events ----------
+function s3CallLift() {
+  const s = G.s3; s.phase = 2; s.eta = 55; s.waveT = 3; G.tension = 1; sfx('button', 0.7); sfx('ding', 0.6, 0.7);
+  sfx('horde', 1); callout('“Lift called from B1… it will take a while.” — HOLD THE LOBBY!', '#ffd34d');
+}
+function s3LiftArrives() { const s = G.s3; s.phase = 3; s.liftA.open = true; sfx('ding', 1); sfx('liftdoor', 0.9); callout('The lift is here! EVERYONE IN!', '#8dff9e'); }
+function s3StartRide() {
+  const s = G.s3; s.phase = 4; s.ride = 0; s.liftA.open = false; G.noMobs = true; G.mobQueue = 0; G.relax = 14; G.specT = Math.max(G.specT, 20); sfx('liftdoor', 0.9);
+  callout('Doors closing… going down!', '#8dff9e');
+}
+function s3Teleport() { // SkyPark cabin → casino cabin (rotated 180°)
+  const s = G.s3, C = S3.CX;
+  for (const sv of survivors) { const nx = C - sv.pos.x, nz = -(sv.pos.z + 148); sv.pos.set(nx, 0, clamp(nz, 0.8, 4.2)); sv.vel.set(0, 0, 0); sv.vy = 0; sv.escPath = null; sv.door = null; if (!sv.remote) sv.yaw += Math.PI; }
+  netEv({ e: 'st', k: 'turn' });
+  zombies.forEach(z => { if (z.pos.x < 700 && !z.dead) { z.dead = true; z.deathT = 2; } });
+  s.phase = 5; G.noMobs = false; G.checkpoint = 1; G.relax = 12; s.liftB.open = true; sfx('ding', 1); sfx('liftdoor', 0.9);
+  callout('B1 — GRAND CASINO. The floor is in LOCKDOWN — find the security office!', '#ffd34d');
+}
+function s3Override() {
+  const s = G.s3; s.phase = 6; s.eta = 45; s.waveT = 2; G.tension = 1; s.secLamp.material.color.set(0xffc030);
+  sfx('button', 0.8); sfx('alarm', 0.7); sfx('horde', 1); callout('Override accepted — exit unlocking in 45s. The alarm woke the whole floor!', '#ffd34d');
+  const b = spawnZombie('pitboss', S3.CX, -82); G.boss = b; b.state = 'chase'; setTimeout(() => { if (G.running && G.stage === 3) { sfx('roar_long', 1, 0.85); shake(0.6); callout('THE PIT BOSS crashes out of the cashier cage!', '#ff3b3b'); } }, 600);
+}
+function s3OpenExit() { const s = G.s3; s.phase = 7; s.exitOpen = true; s.secLamp.material.color.set(0x30ff60); sfx('door_open', 1); sfx('shutter', 0.8); callout('The casino exit is open! Through the Shoppes to the bus bay!', '#8dff9e'); }
+function s3CallBus() {
+  const s = G.s3; s.phase = 9; s.finT = 120; s.waveT = 5; G.finale = true; G.checkpoint = 2; s.callLamp.material.color.set(0x30ff60);
+  sfx('radio', 1); sfx('button', 0.6); setTimeout(() => G.running && sfx('alarm', 0.4), 2400); sfx('horde', 1); G.tension = 1; shake(0.3);
+  callout('“Uncle driving the shuttle bus coming! Two minutes ah — hold on!”', '#8dff9e');
+}
+function s3BusArrives() { const s = G.s3; s.phase = 10; s.bus.t = 0; sfx('bushorn', 1); callout('BEEP BEEP! The shuttle bus is pulling in!', '#8dff9e'); G.mobQueue += Math.round(25 * DIFFICULTY[G.diff].horde); }
+
+// ---------- per-frame visuals (host AND clients) ----------
+const S3FOG = [[0x6a4a78, 60, 520], [0x2a1420, 16, 80], [0x3b3148, 20, 110], [0x1a1830, 18, 160]];
+const _fc = new THREE.Color();
+function s3Visual(dt) {
+  const s = G.s3; if (!s) return; s.introT += dt;
+  // fog / sky per area, smoothly
+  const a = s3Area(player.pos), F = S3FOG[a];
+  _fc.set(F[0]); scene.fog.color.lerp(_fc, Math.min(1, dt * 2)); scene.background.copy(scene.fog.color);
+  scene.fog.near += (F[1] - scene.fog.near) * Math.min(1, dt * 2); scene.fog.far += (F[2] - scene.fog.far) * Math.min(1, dt * 2);
+  if (a === 1 && !s.amb) s.amb = sfxLoop('casino', 0.32); else if (a !== 1 && s.amb) { s.amb.stop(); s.amb = null; }
+  // water ripple
+  MAT.water.map.offset.y = (MAT.water.map.offset.y + dt * 0.03) % 1; MAT.water.map.offset.x = Math.sin(G.time * 0.6) * 0.02;
+  // intro: the chopper drops you and peels away into the sunset
+  const h = s.chopper; if (h && h.g && s.introT < 16) { const k = Math.max(0, s.introT - 2.5) / 12; h.g.position.set(6 + k * k * 120, k * 60, 4 + k * k * 220); h.g.rotation.z = k * 0.25;
+    h.g.traverse(o => { if (o.userData.rotor) { o.userData.rotor.rotation.y += dt * 30; if (o.userData.tail) o.userData.tail.rotation.x += dt * 40; } });
+    if (!s.rotorLoop && s.introT < 1) s.rotorLoop = sfxLoop('chopper', 0.6); if (s.rotorLoop) s.rotorLoop.set(clamp(0.6 - k * 0.7, 0, 0.6)); }
+  else if (h && h.g && h.g.parent) { worldGroup.remove(h.g); if (s.rotorLoop) { s.rotorLoop.stop(); s.rotorLoop = null; } }
+  // lift doors slide
+  for (const L of [s.liftA, s.liftB]) { if (!L) continue; L.k += ((L.open ? 1 : 0) - L.k) * Math.min(1, dt * 3); L.L.position.x = L.cx - 1.25 - L.k * 2.3; L.R.position.x = L.cx + 1.25 + L.k * 2.3; L.col.disabled = L.k > 0.7; }
+  if (s.indA) s.indA.set(s.phase < 2 ? '57' : s.phase === 2 ? String(Math.max(1, Math.round(57 - (1 - s.eta / 55) * 56))) : s.phase === 3 ? '57' : s.phase === 4 ? '▼' : 'B1');
+  if (s.phase === 4) { const f = Math.max(1, Math.round(57 - s.ride / 9 * 57)); $('objective').textContent = `▼ Going down… floor ${f}`; if (player.pos.x < 700) shake(0.04); }
+  // exit gate
+  if (s.gate) { s.gate.disabled = s.exitOpen; s.gate.mesh.position.y += ((s.exitOpen ? 6.2 : 2.1) - s.gate.mesh.position.y) * Math.min(1, dt * 1.5); }
+  // shuttle bus drive-in
+  const b = s.bus; if (b && b.t >= 0) { b.t += dt; const k = Math.min(1, b.t / 8), e = 1 - Math.pow(1 - k, 3); b.g.position.x = S3.CX - 90 + 90 * e; b.g.position.y = 0;
+    if (k >= 1 && !b.parked) { b.parked = true; b.col.disabled = false; sfx0('busbrake', 0.9); b.driver.root.visible = true; b.driver.root.position.set(S3.CX + 2.6, 0, S3.BUSZ + 2.4); }
+    if (b.parked) b.driver.root.rotation.y = Math.atan2(camera.position.x - b.driver.root.position.x, camera.position.z - b.driver.root.position.z); }
+}
+
+// ---------- spawning helpers ----------
+function s3Point(minD, maxD) {
+  const c = teamCentroid(); const a = s3Area(c); const pool = G.s3.spawns[a];
+  const cand = pool.filter(p => { const d = Math.sqrt(dist2(p, c)); return d > minD * 0.6 && d < maxD * 1.8 && survivors.every(s => s.dead || dist2(s.pos, p) > 100); });
+  const hidden = cand.filter(p => !survivors.some(s => s.human && !s.dead && los(s.pos, p, 1.5, 1) && dist2(s.pos, p) < 1600));
+  const list = hidden.length ? hidden : cand.length ? cand : pool; return list[(Math.random() * list.length) | 0].clone();
+}
+const S3TYPES = [['tourist', 'tourist', 'lifeguard', 'waiter', 'walker_m', 'walker_f', 'chef'], ['dealer', 'dealer', 'waiter', 'bellhop', 'chef', 'walker_m', 'walker_f', 'riot'], ['tourist', 'shopper', 'bellhop', 'walker_f', 'walker_m', 'riot', 'clown'], ['tourist', 'bellhop', 'walker_m', 'walker_f', 'riot', 'dealer', 'chef']];
+
+const STAGE3 = {
+  id: 3, name: 'Marina Bay', winText: 'ALL ABOARD! THE SHUTTLE BUS PULLS AWAY — NEXT STOP: ???', startYaw: 0,
+  build() { buildStage3(); },
+  floorName: p => ['57 · SKYPARK', 'B1 · CASINO', 'L1 · THE SHOPPES', 'BUS BAY'][s3Area(typeof p === 'number' ? player.pos : p)],
+  wade: p => inRect(p, S3.POOL),
+  loot() {
+    const L = DIFFICULTY[G.diff].loot, C = S3.CX; const pick = (arr, n) => arr.slice().sort(() => Math.random() - 0.5).slice(0, n);
+    // helipad drop crate
+    [['smg', 2, -2], ['pump_shotgun', 4, -2], ['smg_silenced', 8, -2], ['chrome_shotgun', 10, -2]].forEach(([id, x, z]) => addPickup('weapon', id, x, z, { infinite: true }));
+    addProp('p_weapon_table', 6, -2.6, 0); pick([[3, -6], [5, -6], [7, -6], [9, -6]], [4, 4, 3, 2][L]).forEach(([x, z]) => addPickup('item', 'medkit', x, z)); addPickup('item', 'ammo', 6, -6.8, { infinite: true });
+    // SkyPark
+    addPickup('item', 'pills', 12, -57.6); addPickup('item', 'molotov', 12, -59); if (L <= 2) addPickup('item', 'pipebomb', 6.8, -44); if (L <= 1) addPickup('weapon', 'katana', -2, -55);
+    addPickup('weapon', 'ak47', -13.5, -128.5); addPickup('weapon', 'auto_shotgun', -13.5, -130); if (L <= 2) addPickup('weapon', 'scar', -13.5, -127); addPickup('item', 'ammo', -13.5, -131.2, { infinite: L <= 2 });
+    pick([[-12, -116], [12, -116], [-7, -122], [7, -110]], [3, 2, 2, 1][L]).forEach(([x, z]) => addPickup('item', 'pills', x, z)); if (L <= 2) addPickup('item', 'medkit', 7, -122); addPickup('weapon', 'machete', 10.5, -129.5);
+    addPickup('item', 'molotov', -6, -142); addPickup('item', 'pipebomb', 6, -142); if (L <= 1) addPickup('item', 'adrenaline', -6, -144);
+    [[-14, -140], [14, -140]].forEach(([x, z]) => addBarrel('propane', x, z)); [[-10, -100], [10, -100]].forEach(([x, z]) => addBarrel('gas', x, z));
+    // Casino
+    pick([[C + 48.5, -61], [C + 48.5, -63], [C + 48.5, -67], [C + 48.5, -69]], [4, 3, 2, 2][L]).forEach(([x, z]) => addPickup('item', 'medkit', x, z)); addPickup('item', 'pills', C + 36, -63); if (L <= 2) addPickup('item', 'defib', C + 42, -70);
+    [['m16', -66], ['hunting_rifle', -67.4], ['combat_shotgun', -68.8]].forEach(([id, z]) => addPickup('weapon', id, C - 46.5, z)); if (L <= 1) addPickup('weapon', 'launcher', C - 40, -60); if (L <= 2) addPickup('weapon', 'sniper_semi', C - 40, -76);
+    addPickup('item', 'ammo', C - 34, -60, { infinite: L <= 2 }); if (L <= 2) addPickup('item', 'ammo_fire', C - 36, -76); addPickup('item', 'molotov', C, -73.2); addPickup('item', 'frag', C - 3, -73.2); if (L <= 1) addPickup('item', 'lurejar', C + 3, -73.2);
+    [[C - 26, -8], [C + 26, -8], [C - 26, -84], [C + 26, -84]].forEach(([x, z], i) => addBarrel(i % 2 ? 'gas' : 'propane', x, z));
+    // Shoppes
+    addPickup('item', 'pills', C - 12, -104); addPickup('item', 'medkit', C + 12, -126); if (L <= 2) addPickup('weapon', 'chainsaw', C - 12, -164); addPickup('item', 'pipebomb', C + 12, -188); if (L <= 1) addPickup('item', 'ammo_boom', C - 12, -196);
+    addPickup('item', 'ammo', C + 12, -156);
+    // Bus bay finale supplies
+    addPickup('item', 'ammo', C - 6, -216, { infinite: true }); addPickup('weapon', 'm60', C - 3, -216); if (L <= 1) addPickup('weapon', 'launcher', C, -216); if (L <= 2) addPickup('weapon', 'ak47', C + 3, -216);
+    pick([[C - 20, -215], [C - 18, -215], [C + 18, -215], [C + 20, -215]], [4, 4, 3, 2][L]).forEach(([x, z]) => addPickup('item', 'medkit', x, z)); pick([[C - 24, -219], [C + 24, -219], [C - 10, -219]], [3, 2, 2, 1][L]).forEach(([x, z]) => addPickup('item', 'pills', x, z));
+    addPickup('item', 'molotov', C - 8, -222); addPickup('item', 'molotov', C + 8, -222); if (L <= 2) addPickup('item', 'pipebomb', C + 14, -222);
+    [[C - 20, -240], [C + 20, -240], [C - 4, -262], [C + 12, -266]].forEach(([x, z], i) => addBarrel(i % 2 ? 'propane' : 'gas', x, z));
+  },
+  wanderers() {
+    const wd = DIFFICULTY[G.diff].horde, C = S3.CX; const T = S3TYPES;
+    const sp = (a, n, fx) => { for (let i = 0; i < Math.round(n * wd); i++) { const [x, z] = fx(); spawnZombie(T[a][(Math.random() * T[a].length) | 0], x, z, { state: 'idle' }); } };
+    sp(0, 10, () => [rand(-14, 14), rand(-30, -98)]); sp(0, 5, () => [rand(-12, -5), rand(-20, -90)]);
+    for (let i = 0; i < Math.round(3 * wd); i++) spawnZombie(i % 2 ? 'waiter' : 'chef', rand(-12, 4), rand(-108, -134), { state: 'idle' });
+    const w = spawnZombie('wailer', -10, -60, { state: 'idle' }); w.vis.mesh.scale.y = 0.75; // crying on a lounger by the pool
+    sp(1, 16, () => [C + rand(-26, 26), rand(-10, -80)]); sp(1, 3, () => [C + rand(32, 48), rand(-52, -78)]);
+    sp(2, 14, () => [C + (Math.random() < 0.5 ? rand(-18, -6) : rand(6, 18)), rand(-96, -204)]);
+    sp(3, 8, () => [C + rand(-36, 36), rand(-240, -280)]);
+  },
+  spawnPoint: (a, b) => s3Point(a, b),
+  scatter: p => ({ x: p.x + rand(-1.8, 1.8), y: 0, z: p.z + rand(-1.8, 1.8) }),
+  commonType() { const a = s3Area(teamCentroid()); const T = S3TYPES[a]; return T[(Math.random() * T.length) | 0]; },
+  started: () => !!G.s3 && (G.s3.phase > 0 || G.humans.some(h => h.pos.z < -14)),
+  progress() { const s = G.s3; const a = s3Area(player.pos); return a === 0 ? clamp(-player.pos.z / 150, 0, 1) * 0.3 : a === 1 ? 0.35 + (s.phase >= 6 ? 0.1 : 0) : a === 2 ? 0.5 + clamp((-player.pos.z - 90) / 120, 0, 1) * 0.2 : s.phase < 9 ? 0.72 : 0.75 + 0.22 * (1 - s.finT / 120); },
+  director(dt, D) {
+    const s = G.s3, C = S3.CX; s3Visual(dt);
+    if (s.phase === 0) {
+      G.obj = V3(0, 0, -104); $('objective').textContent = 'Cross the SkyPark to the Sky Restaurant at the north end';
+      if (G.humans.some(h => h.pos.z < -106 && h.pos.x < 700)) { s.phase = 1; const g = spawnZombie('gourmand', 11, -130); g.state = 'chase'; G.boss = g; sfx('roar_long', 1, 0.8); shake(0.6); callout('THE GOURMAND storms out of the kitchen!', '#ff3b3b'); G.tension = 1; }
+    }
+    if (s.phase === 1) { G.obj = V3(3.5, 0, -146.6); $('objective').textContent = 'Call the lift in the lobby behind the restaurant'; }
+    if (s.phase === 2) {
+      s.eta -= dt; s.waveT -= dt; G.obj = V3(0, 0, -142);
+      if (s.waveT <= 0) { s.waveT = 7 / D.horde; spawnMob(Math.round(8 * D.horde)); if (Math.random() < 0.35) spawnSpecial(); }
+      $('objective').textContent = `HOLD THE LOBBY! Lift arriving in ${Math.max(0, Math.ceil(s.eta))}s`;
+      if (s.eta <= 0) s3LiftArrives();
+    }
+    if (s.phase === 3) {
+      G.obj = V3(0, 0, -150.5); $('objective').textContent = 'GET IN THE LIFT!';
+      const inCab = o => inRect(o.pos, S3.LA, -0.2) && o.pos.x < 700;
+      const humansIn = G.humans.filter(h => !h.incap).every(inCab) && G.humans.some(h => !h.incap);
+      if (humansIn) { s.boardT = (s.boardT || 0) + dt; if (s.boardT > 1.2) { survivors.forEach(o => { if (!o.dead && !inCab(o)) { o.pos.set(rand(-1.6, 1.6), 0, rand(-152.4, -149)); o.vel.set(0, 0, 0); o.escPath = null; } }); s3StartRide(); } } else s.boardT = 0;
+      if (G.humans.some(inCab)) $('objective').textContent = 'Waiting for everyone to get in the lift…';
+    }
+    if (s.phase === 4) { s.ride += dt; zombies.forEach(z => { if (!z.dead && inRect(z.pos, S3.LA, 0.4)) { z.pos.z = Math.max(z.pos.z, -147.2); } }); if (s.ride >= 9) s3Teleport(); }
+    if (s.phase === 5) { G.obj = V3(C - 46.4, 0, -74); $('objective').textContent = 'The casino is in LOCKDOWN — find the security office (west side)'; }
+    if (s.phase === 6) {
+      s.eta -= dt; s.waveT -= dt; G.obj = V3(C, 0, -86);
+      if (s.waveT <= 0) { s.waveT = 6 / D.horde; spawnMob(Math.round(9 * D.horde)); if (Math.random() < 0.4) spawnSpecial(); }
+      $('objective').textContent = `Survive! Casino exit unlocks in ${Math.max(0, Math.ceil(s.eta))}s`;
+      if (s.eta <= 0) s3OpenExit();
+    }
+    if (s.phase === 7) { const a = s3Area(teamCentroid()); G.obj = a <= 1 ? V3(C, 0, -93) : V3(C, 0, -212); $('objective').textContent = a <= 1 ? 'Head through the exit into the Shoppes' : 'Cross the canal arcade to the bus bay'; if (G.humans.some(h => h.pos.z < -213 && h.pos.x > 700)) { s.phase = 8; G.checkpoint = 2; G.relax = 15; callout('The bus bay! Find a way to call for help.', '#ffd34d'); } }
+    if (s.phase === 8) { G.obj = V3(C - 12, 0, -213.4); $('objective').textContent = 'Use the emergency intercom to call for help'; }
+    if (s.phase === 9) {
+      s.finT -= dt; s.waveT -= dt; G.obj = V3(C, 0, -222);
+      if (s.waveT <= 0) { s.waveT = 15 / D.horde; G.mobQueue += Math.round(16 * D.horde); sfx('horde', 0.6); if (Math.random() < 0.7) spawnSpecial(); if (D.specPairs) spawnSpecial(); }
+      if (!s.jug && s.finT < 90) { s.jug = true; const j = spawnZombie('juggernaut', C + 36, -270); G.boss = j; sfx('roar_long', 1); callout('JUGGERNAUT coming up the driveway!', '#ff3b3b'); shake(0.5); }
+      if (!s.abom && s.finT < 45) { s.abom = true; const b = spawnZombie('abomination', C - 36, -276); G.boss = b; sfx('roar_long', 1, 0.7); shake(1); callout('THE ABOMINATION crawls out of the bay!', '#ff3b3b'); }
+      const t = Math.max(0, Math.ceil(s.finT)); $('objective').textContent = `FINALE — hold the bus bay! Shuttle bus ETA ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+      if (s.finT <= 0) s3BusArrives();
+    }
+    if (s.phase === 10) { G.obj = V3(C + 2.6, 0, S3.BUSZ + 3); $('objective').textContent = s.bus.parked ? 'BOARD THE SHUTTLE BUS!' : 'The bus is pulling in — get ready!'; if (Math.random() < dt * 0.25) sfx('bushorn', 0.5); }
+  },
+  winCheck() {
+    const s = G.s3; if (s.phase !== 10 || !s.bus.parked || G.won) return;
+    const zone = { x0: S3.CX + 0.5, x1: S3.CX + 5, z0: S3.BUSZ + 1.4, z1: S3.BUSZ + 5 };
+    const ok = o => inRect(o.pos, zone); const hs = G.humans.filter(h => !h.incap);
+    if (hs.length && hs.every(ok)) { s.board = (s.board || 0) + 1 / 60; if (s.board > 0.6) victory(); }
+    else { s.board = 0; if (G.humans.some(ok)) { survivors.forEach(o => { if (!o.dead && !o.human && !o.incap && !ok(o) && dist2(o.pos, player.pos) > 25) { o.pos.set(S3.CX + rand(1.5, 4), 0, S3.BUSZ + rand(2.2, 4)); o.vel.set(0, 0, 0); o.escPath = null; } }); $('objective').textContent = 'Waiting for teammates to board… (revive anyone down)'; } }
+  },
+  onFinalBossDead() { toast('The Abomination is down!'); G.tension = 0.4; },
+  begin(cp) {
+    const s = G.s3, C = S3.CX;
+    const spots = cp === 2 ? [[C - 1.5, -214], [C + 1.5, -214], [C - 1.5, -216], [C + 1.5, -216]] : cp === 1 ? [[C - 1.2, 1.5], [C + 1.2, 1.5], [C - 1.2, 3.5], [C + 1.2, 3.5]] : [[3, -8], [5, -8], [7, -8], [9, -8]];
+    SURVIVORS.forEach((d, i) => { const sv = newSurvivor(d, i === G.charIdx, spots[i][0], spots[i][1]); if (i === G.charIdx) player = sv; });
+    if (cp) {
+      survivors.forEach((sv, i) => { giveWeapon(sv, ['ak47', 'auto_shotgun', 'm16', 'scar'][i]); sv.slot = 'primary'; sv.inv.medkit = 'medkit'; sv.inv.pills = 'pills'; });
+      zombies.forEach(z => { if (z.pos.x < 700) { z.dead = true; z.deathT = 2; } });
+      s.introT = 99; G.checkpoint = cp;
+      if (cp === 1) { s.phase = 5; s.liftB.open = true; } else { s.phase = 8; s.exitOpen = true; zombies.forEach(z => { if (z.pos.z > -205) { z.dead = true; z.deathT = 2; } }); }
+    } else { $('objective').textContent = 'The chopper is leaving — gear up from the drop crate!'; callout('“This is as far as I go! Get to the ground — good luck!”', '#8dff9e'); }
+  },
+  net: {
+    pack() { const s = G.s3; return [s.phase, Math.round(s.eta), s.liftA.open ? 1 : 0, s.liftB.open ? 1 : 0, s.exitOpen ? 1 : 0, s.bus.t >= 0 ? r2(s.bus.t) : -1, Math.round(s.finT), r2(s.ride)]; },
+    apply(a) { const s = G.s3; if (!s || !a) return; const prev = s.phase; [s.phase, s.eta, , , , , s.finT, s.ride] = a; s.liftA.open = !!a[2]; s.liftB.open = !!a[3]; s.exitOpen = !!a[4];
+      if (a[5] >= 0 && s.bus.t < 0) s.bus.t = a[5]; if (s.phase >= 6 && prev < 6) s.secLamp.material.color.set(0xffc030); if (s.phase >= 7) s.secLamp.material.color.set(0x30ff60); if (s.phase >= 9) s.callLamp.material.color.set(0x30ff60); if (s.phase >= 4) s.introT = 99; },
+    event(e) { if (e.k === 'turn') player.yaw += Math.PI; },
+  },
+};
+
+const STAGES = { 1: STAGE1, 2: STAGE2, 3: STAGE3 };
 let STG = STAGE1, CARRY = null;
 function applyCarry(carry) {
   survivors.forEach((s, i) => { const c = carry[i]; if (!c) return; if (c.primary) giveWeapon(s, c.primary); if (c.secondary && c.secondary !== 'pistol') giveWeapon(s, c.secondary); ['medkit', 'pills', 'throwable'].forEach(k => { if (c[k]) s.inv[k] = c[k]; }); s.slot = s.inv.primary ? 'primary' : 'secondary'; });
@@ -2063,7 +2520,7 @@ function serviceBay(x, y, z, sd) {
 }
 function triggerAlarm() { G.alarmed = true; sfx('alarm', 0.9); callout('You set off the car alarm!', '#ffd34d'); G.mobQueue += Math.round(40 * DIFFICULTY[G.diff].horde); }
 function startCrescendo(panel) {
-  panel.light.material.color.set(0x30ff60); sfx('alarm', 0.6); sfx('horde', 1); G.crescendo = 45; G.crescT = 0; G.tension = 1; callout('The generator is LOUD — horde incoming! Hold out!', '#ffd34d');
+  panel.light.material.color.set(0x30ff60); sfx('generator', 1); sfx('alarm', 0.5); sfx('horde', 1); G.crescendo = 45; G.crescT = 0; G.tension = 1; callout('The generator is LOUD — horde incoming! Hold out!', '#ffd34d');
 }
 function openGate() { gate.open = true; gate.col.disabled = true; worldGroup.remove(gate.fence); gate.posts.forEach(p => worldGroup.remove(p)); sfx('door', 0.8); callout('The gate is open! Keep moving!', '#8dff9e'); $('objective').textContent = 'Push through the city to the evac safe room'; G.checkpoint = -190; }
 function startFinale() {
@@ -2071,7 +2528,7 @@ function startFinale() {
   sfx('roar_long', 1, 0.7); shake(0.8); callout('FINALE: Destroy THE ABOMINATION to unlock the safe room!', '#ff3b3b'); $('objective').textContent = 'FINALE — kill The Abomination!';
 }
 function onFinalBossDead() {
-  endDoor.col.disabled = true; openDoor(endDoor, 1); sfx('door', 1); netEv({ e: 'door', w: 'end' }); callout('The safe room is open! Get everyone inside!', '#8dff9e'); $('objective').textContent = 'Get to the safe room!';
+  endDoor.col.disabled = true; openDoor(endDoor, 1); sfx('door_open', 1); netEv({ e: 'door', w: 'end' }); callout('The safe room is open! Get everyone inside!', '#8dff9e'); $('objective').textContent = 'Get to the safe room!';
 }
 
 // ============================================================
@@ -2370,7 +2827,7 @@ function updateHUD(dt) {
 //  GAME FLOW
 // ============================================================
 function newGame(charIdx, diff, checkpoint = 0, stage = 1, carry = null, seed = null) {
-  STG = STAGES[stage] || STAGE1; resetNav(); gridN = -1;
+  STG = STAGES[stage] || STAGE1; resetNav(); gridN = -1; stopLoops(); scene.fog.color.set(FOG); scene.background.set(FOG); scene.fog.near = 18; scene.fog.far = 95;
   // reset
   [...worldGroup.children].forEach(c => worldGroup.remove(c)); colliders.length = 0; interactables.length = 0; doorAnims.length = 0; ANIMS.length = 0; barrels.length = 0; FX.clearFX(); fireLights.forEach(l => { l.intensity = 0; l.userData.busy = null; }); vm.key = null;
   survivors.length = 0; zombies.length = 0; pickups.length = 0; projectiles.length = 0; hazards.length = 0; particles.length = 0; tracers.length = 0;
@@ -2383,7 +2840,7 @@ function newGame(charIdx, diff, checkpoint = 0, stage = 1, carry = null, seed = 
   buildTeamHUD(); updateViewmodel(); toastStage();
   if (NET.mode) netAfterNewGame();
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('over').style.display = 'none';
-  camera.fov = 72; camera.updateProjectionMatrix(); $('scope').style.display = 'none'; $('vm').style.visibility = 'visible';
+  camera.fov = 72; camera.far = STG.id === 3 ? 900 : 260; camera.near = STG.id === 3 ? 0.08 : 0.05; camera.updateProjectionMatrix(); $('scope').style.display = 'none'; $('vm').style.visibility = 'visible';
   initAudio(); setMix({ master: SET.master, sfx: SET.sfx, music: SET.music }); startAmbience();
   if (!isTouch) renderer.domElement.requestPointerLock?.(); else { try { document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch (e) {} }
   toast(isTouch ? 'Left: move · Right: look · Tap weapons to swap' : 'WASD move · Mouse aim · E use · R reload · Right-click shove');
@@ -2512,7 +2969,7 @@ function frame(now) {
 const NET = { mode: null, peer: null, conns: new Map(), host: null, myId: null, code: '', lobby: [], started: false, snapT: 0, inT: 0, ev: [], zmap: new Map(), lock: {}, ctr: { fire: 0, use: 0, shove: 0, reload: 0, heal: 0 }, lastSnap: 0, assign: null, names: {} };
 const isHost = () => NET.mode === 'host', isClient = () => NET.mode === 'client';
 const ZT = Object.keys(INFECTED);
-const NET_SFX = new Set(['horde', 'roar', 'roar_long', 'door', 'alarm', 'screech', 'laugh', 'spit', 'vomit', 'tongue', 'cry', 'fire']);
+const NET_SFX = new Set(['horde', 'roar', 'roar_long', 'door', 'alarm', 'screech', 'laugh', 'spit', 'vomit', 'tongue', 'cry', 'fire', 'door_open', 'door_close', 'radio', 'shutter', 'generator', 'ding', 'liftdoor', 'bushorn', 'busbrake']);
 const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
 const NET_TEST = /[?&]nettest/.test(location.search), NO_RENDER = /[?&]norender/.test(location.search);
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -2636,7 +3093,7 @@ function updateRemote(s, dt) {
 const _nv = new THREE.Vector3();
 function invPack(s) { const it = x => x ? [x.id, x.mag ?? 0, x.reserve ?? 0, x.fuel ?? 0] : 0; return { p: it(s.inv.primary), s: it(s.inv.secondary), t: s.inv.throwable || 0, m: s.inv.medkit || 0, pl: s.inv.pills || 0, up: s.upgrade || 0, ua: s.upgradeAmmo || 0 }; }
 function zFlags(z) { return (z.dead ? 1 : 0) | (z.state === 'idle' ? 2 : 0) | (G.time - (z.atkT || -9) < 0.4 ? 4 : 0) | (z.climb ? 8 : 0) | (z.ab.leaping ? 16 : 0) | (z.pinning ? 32 : 0) | ((z.ab.charging || (z.ab.act && z.ab.act.kind === 'charge')) ? 64 : 0) | (z.stun > 0 ? 128 : 0) | (z.burn > 0 ? 256 : 0) | (z.flash > 0 ? 512 : 0); }
-function zSpecial(z) { if (z.type === 'juggernaut' && z.ab.throwT > 0) return [1, r2(1 - z.ab.throwT / 1.0)]; if (z.type === 'abomination' && z.ab.act) { const a = z.ab.act; const k = a.kind === 'slam' ? 2 : a.kind === 'throw' ? 1 : a.kind === 'summon' ? 3 : 0; return [k, r2(a.kind === 'slam' ? a.t / 1.3 : a.t / 0.9)]; } return [0, 0]; }
+function zSpecial(z) { if (zAI(z) === 'juggernaut' && z.ab.throwT > 0) return [1, r2(1 - z.ab.throwT / 1.0)]; if (zAI(z) === 'abomination' && z.ab.act) { const a = z.ab.act; const k = a.kind === 'slam' ? 2 : a.kind === 'throw' ? 1 : a.kind === 'summon' ? 3 : 0; return [k, r2(a.kind === 'slam' ? a.t / 1.3 : a.t / 0.9)]; } return [0, 0]; }
 function netHostTick(dt) {
   if (!G.netLive || !NET.conns.size) { NET.ev.length = 0; return; }
   for (const s of survivors) if (s.remote && s.netRT !== undefined && performance.now() - s.netRT > 10000) { const id = s.remote; try { NET.conns.get(id)?.close(); } catch (e) { } netHostDrop(id); }
@@ -2648,7 +3105,7 @@ function netHostTick(dt) {
   const s2 = G.s2;
   const g = { o: $('objective').textContent, ob: G.obj ? [r2(G.obj.x), r2(G.obj.y), r2(G.obj.z)] : 0, b: G.boss && !G.boss.dead ? [G.boss.nid, Math.round(G.boss.hp), Math.round(G.boss.maxHp)] : 0,
     it: interactables.map(i => i.done ? 1 : 0).join(''), k: G.kills, fin: G.finale ? 1 : 0, ch: G.checkpoint || 0, gate: typeof gate !== 'undefined' && gate && gate.open ? 1 : 0,
-    ph: s2 ? s2.phase : 0, sh: s2 ? s2.shutters.map(x => r2(x.prog)) : 0, ro: s2 && s2.roofOpen ? 1 : 0, ct: s2 && s2.chopper ? r2(s2.chopper.t) : -1 };
+    ph: s2 ? s2.phase : 0, sh: s2 ? s2.shutters.map(x => r2(x.prog)) : 0, ro: s2 && s2.roofOpen ? 1 : 0, ct: s2 && s2.chopper ? r2(s2.chopper.t) : -1, st: STG.net ? STG.net.pack() : 0 };
   const pr = projectiles.map(p => [p.kind, r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)]);
   const ev = NET.ev.splice(0);
   for (const [id, c] of NET.conns) {
@@ -2678,8 +3135,8 @@ function netClientSnap(m) {
     if (fl & 4 && G.time - (zb.atkT || -9) > 0.4) zb.atkT = G.time;
     zb.climb = fl & 8 ? (zb.climb || {}) : null; zb.ab.leaping = !!(fl & 16); zb.pinning = fl & 32 ? (zb.pinning || {}) : null; zb.ab.charging = !!(fl & 64); zb.stun = fl & 128 ? 0.2 : 0; zb.burn = fl & 256 ? 0.2 : 0; if (fl & 512) zb.flash = 0.1;
     zb.target = tg >= 0 ? survivors[tg] : null;
-    if (zb.type === 'juggernaut') zb.ab.throwT = sc === 1 ? (1 - spv) * 1.0 : 0;
-    if (zb.type === 'abomination') zb.ab.act = sc ? { kind: sc === 2 ? 'slam' : sc === 1 ? 'throw' : 'summon', t: spv * (sc === 2 ? 1.3 : 0.9) } : null;
+    if (zAI(zb) === 'juggernaut') zb.ab.throwT = sc === 1 ? (1 - spv) * 1.0 : 0;
+    if (zAI(zb) === 'abomination') zb.ab.act = sc ? { kind: sc === 2 ? 'slam' : sc === 1 ? 'throw' : 'summon', t: spv * (sc === 2 ? 1.3 : 0.9) } : null;
     if ((fl & 1) && !zb.dead) { zb.dead = true; zb.deathT = 0; releasePin(zb); if (dist2(zb.pos, player.pos) < 900) sfx('zdeath', 0.15 + (zb.d.special ? 0.3 : 0)); spawnPuff(new THREE.Vector3(zb.pos.x, zb.pos.y + zb.d.h * 0.5, zb.pos.z), zb.d.common ? 0x6a8a3a : 0x8a3a6a, 4); }
   }
   for (const [nid, zb] of NET.zmap) if (G.time - zb.netSeen > 1.0 && !zb.dead) { zb.removed = true; worldGroup.remove(zb.vis.root); zombies.splice(zombies.indexOf(zb), 1); NET.zmap.delete(nid); }
@@ -2690,7 +3147,7 @@ function netClientSnap(m) {
   const g = m.g; $('objective').textContent = g.o; G.obj = g.ob ? new THREE.Vector3(g.ob[0], g.ob[1], g.ob[2]) : null;
   G.boss = g.b ? NET.zmap.get(g.b[0]) || null : null; if (G.boss) { G.boss.hp = g.b[1]; G.boss.maxHp = g.b[2]; }
   interactables.forEach((it, i) => { const dn = g.it[i] === '1'; if (dn && !it.done && it.light) it.light.material.color.set(0x30ff60); it.done = dn; });
-  G.kills = g.k; G.finale = !!g.fin; G.checkpoint = g.ch;
+  G.kills = g.k; G.finale = !!g.fin; G.checkpoint = g.ch; if (g.st && STG.net) STG.net.apply(g.st);
   if (g.gate && typeof gate !== 'undefined' && gate && !gate.open) openGate();
   const s2 = G.s2; if (s2 && g.sh) {
     s2.phase = g.ph; g.sh.forEach((p, i) => { const sh = s2.shutters[i]; if (!sh) return; sh.prog = p; sh.mesh.scale.y = Math.max(0.02, p); sh.col.disabled = p < 0.55; sh.lamp.material.color.set(p > 0.98 ? 0x30ff60 : p > 0.02 ? 0xffc030 : 0xff3030); });
@@ -2759,6 +3216,7 @@ function netClientEvent(e) {
     case 'barrel': { const b = barrels.find(q => q.bid === e.bid); if (b) { b.dead = true; worldGroup.remove(b.obj); barrels.splice(barrels.indexOf(b), 1); } break; }
     case 'door': if (e.w === 'end' && typeof endDoor !== 'undefined' && endDoor) { endDoor.col.disabled = true; openDoor(endDoor, 1); } break;
     case 'end': netClientEnd(e); break;
+    case 'st': STG.net?.event?.(e); break;
   }
 }
 function netClientEnd(e) {
@@ -2791,6 +3249,7 @@ function clientFrame(dt) {
   // chopper flight replay
   const s2 = G.s2; if (s2 && s2.chopper) { const h = s2.chopper; h.t = h.netT !== undefined ? Math.max(h.t + dt, h.netT) : h.t + dt; h.netT = undefined; const k = Math.min(1, h.t / 11), e = 1 - Math.pow(1 - k, 3); h.g.position.set(Math.sin(h.t * 0.4) * 2 * (1 - k), 40 + (M.ROOF + 0.05 - 40) * e, -150 + (-61 + 150) * e); h.g.traverse(o => { if (o.userData.rotor) { o.userData.rotor.rotation.y += dt * 30; if (o.userData.tail) o.userData.tail.rotation.x += dt * 40; } if (o.userData.beacon) o.userData.beacon.visible = (G.time * 2.5 % 1) < 0.25; }); if (k >= 1 && Math.random() < dt * 20) FX.smokePuff(new THREE.Vector3(rand(-6, 6), M.ROOF + 0.3, -61 + rand(-6, 6)), 1.2, 0xc8c0b0); }
   if (s2) for (const sh of s2.shutters) sh.mesh.position.z *= 0.8;
+  if (G.s3) s3Visual(dt);
   updateHazards(dt); updateFX(dt); for (let i = 0; i < ANIMS.length; i++) ANIMS[i](dt);
   netClientSend(dt);
 }
@@ -2830,5 +3289,5 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 let touchSetup = false; function setupTouchOnce() { if (!touchSetup) { touchSetup = true; setupTouch(); } }
-window.__game = { get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
+window.__game = { get s3() { return G.s3; }, get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
 boot();

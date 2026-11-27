@@ -67,9 +67,17 @@ export const INFECTED = {
   rammer:   { name: 'Rammer',      sprite: 'rammer',        hp: 900,  speed: 4.6, dmg: 10, h: 1.9,  r: 0.65, special: true },
   rider:    { name: 'Rider',       sprite: 'rider',         hp: 450,  speed: 6.8, dmg: 4,  h: 1.4,  r: 0.4, special: true },
   spewer:   { name: 'Spewer',      sprite: 'spewer',        hp: 180,  speed: 4.8, dmg: 3,  h: 1.85, r: 0.45, special: true },
-  juggernaut:{ name: 'Juggernaut', sprite: 'juggernaut',    hp: 4000, speed: 6.4, dmg: 24, h: 2.8,  r: 1.2, boss: true },
-  wailer:   { name: 'Wailer',      sprite: 'wailer',        hp: 1000, speed: 9.5, dmg: 100, h: 1.6, r: 0.45, boss: true },
-  abomination:{ name: 'The Abomination', sprite: 'abomination_final_boss', hp: 9000, speed: 4.8, dmg: 30, h: 3.8, r: 1.7, boss: true, final: true },
+  juggernaut:{ name: 'Juggernaut', sprite: 'juggernaut',    hp: 7500, speed: 6.4, dmg: 24, h: 2.8,  r: 1.2, boss: true },
+  wailer:   { name: 'Wailer',      sprite: 'wailer',        hp: 1800, speed: 9.5, dmg: 100, h: 1.6, r: 0.45, boss: true },
+  tourist:  { name: 'Tourist',     sprite: 'tourist',       hp: 150,   speed: 5.6, dmg: 2,  h: 1.5,  r: 0.4, common: true },
+  chef:     { name: 'Chef',        sprite: 'chef',          hp: 170,   speed: 5.4, dmg: 3,  h: 1.55, r: 0.4, common: true },
+  dealer:   { name: 'Dealer',      sprite: 'dealer',        hp: 150,   speed: 5.8, dmg: 2,  h: 1.5,  r: 0.4, common: true },
+  bellhop:  { name: 'Bellhop',     sprite: 'bellhop',       hp: 150,   speed: 6.0, dmg: 2,  h: 1.45, r: 0.4, common: true },
+  lifeguard:{ name: 'Lifeguard',   sprite: 'lifeguard',     hp: 190,   speed: 6.2, dmg: 2,  h: 1.5,  r: 0.42, common: true },
+  waiter:   { name: 'Waiter',      sprite: 'waiter',        hp: 150,   speed: 5.6, dmg: 2,  h: 1.5,  r: 0.4, common: true },
+  gourmand: { name: 'The Gourmand', sprite: 'gourmand',     hp: 9000,  speed: 5.2, dmg: 28, h: 3.0,  r: 1.3, boss: true, ai: 'juggernaut' },
+  pitboss:  { name: 'The Pit Boss', sprite: 'pitboss',      hp: 11000, speed: 5.6, dmg: 26, h: 3.0,  r: 1.3, boss: true, ai: 'abomination' },
+  abomination:{ name: 'The Abomination', sprite: 'abomination_final_boss', hp: 18000, speed: 4.8, dmg: 30, h: 3.8, r: 1.7, boss: true, final: true },
 };
 
 export const DIFFICULTY = {

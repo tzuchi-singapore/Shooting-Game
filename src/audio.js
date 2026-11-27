@@ -8,6 +8,10 @@ const FILES = {
   heartbeat: 'heartbeat_loop', pills: 'pills_rattle', vomit: 'bloater_vomit', defib: 'defib_shock', pickup: 'ammo_pickup',
   ambience: 'ambience_abandoned_city', swing: 'melee_swing', chainsaw: 'chainsaw', door: 'saferoom_door_slam', hit: 'bullet_hit_flesh',
   alarm: 'car_alarm',
+  // Higgsfield action pack
+  door_open: 'door', door_close: 'doorclose', radio: 'radio', shutter: 'shutter', generator: 'generator', button: 'button',
+  pickup_item: 'pickup', pickup_gun: 'pickup_gun', heal: 'heal', ding: 'ding', liftdoor: 'liftdoor', bushorn: 'bushorn', busbrake: 'busbrake',
+  chopper: 'chopper', casino: 'casino',
 };
 // Some files are long recordings: only play a slice
 const SLICE = { smg: 0.12, smg_s: 0.1, rifle: 0.14, ak: 0.18, sniper: 1.2, shotgun: 1.0, chainsaw: 0.5, horde: 4, zdeath: 1.4, cry: 6, roar_long: 4, alarm: 4, explosion: 2.5, pump: 0.8, reload: 1.6, hit: 0.3 };
@@ -96,6 +100,20 @@ export function sfx(key, vol = 1, rate) {
     case 'win': [523, 659, 784, 1046].forEach((f, i) => tone(t + i * 0.18, 0.35, vol * 0.3, f, f, 'triangle')); break;
   }
 }
+
+// Named loops (chopper rotor, casino ambience...). Returns {set(vol), stop()}
+const LOOPS = {};
+export function loop(key, vol = 0.5) {
+  if (!ctx) return null;
+  if (LOOPS[key]) { LOOPS[key].set(vol); return LOOPS[key]; }
+  const b = buffers[FILES[key]]; if (!b) return null;
+  const s = ctx.createBufferSource(); s.buffer = b; s.loop = true;
+  const g = ctx.createGain(); g.gain.value = 0; g.gain.setTargetAtTime(vol, ctx.currentTime, 0.4);
+  s.connect(g); g.connect(sfxBus); s.start();
+  const h = { set(v) { g.gain.setTargetAtTime(v, ctx.currentTime, 0.3); }, stop() { g.gain.setTargetAtTime(0, ctx.currentTime, 0.4); setTimeout(() => { try { s.stop(); } catch (e) {} }, 1500); delete LOOPS[key]; } };
+  LOOPS[key] = h; return h;
+}
+export function stopLoops() { Object.values(LOOPS).forEach(h => h.stop()); }
 
 // Looping ambience + dynamic music drone
 let ambNode = null, musicNodes = null;
