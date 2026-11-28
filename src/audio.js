@@ -24,10 +24,27 @@ export function initAudio() {
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   const names = new Set(); Object.values(FILES).forEach(v => (Array.isArray(v) ? v : [v]).forEach(n => names.add(n)));
+  loadVO();
   names.forEach(n => {
     fetch(`assets/sfx/${n}.mp3`).then(r => r.ok ? r.arrayBuffer() : null).then(ab => ab && ctx.decodeAudioData(ab)).then(b => { if (b) buffers[n] = b; }).catch(() => {});
   });
 }
+// ---- voice-over (story lines): one at a time, ducks the sound effects while speaking ----
+const VO = {}; let voDur = {}, voSrc = null;
+function loadVO() {
+  fetch('assets/vo/vo.json').then(r => r.ok ? r.json() : {}).then(d => { voDur = d || {};
+    Object.keys(voDur).forEach(id => fetch(`assets/vo/${id}.mp3`).then(r => r.ok ? r.arrayBuffer() : null).then(ab => ab && ctx.decodeAudioData(ab)).then(b => { if (b) VO[id] = b; }).catch(() => {}));
+  }).catch(() => {});
+}
+export function voice(id, vol = 1) {
+  if (!ctx || !VO[id]) return 0; stopVoice(true); const b = VO[id];
+  const s = ctx.createBufferSource(); s.buffer = b; const g = ctx.createGain(); g.gain.value = 1.25 * vol; s.connect(g); g.connect(master); s.start(); voSrc = s;
+  sfxBus.gain.cancelScheduledValues(ctx.currentTime); sfxBus.gain.setTargetAtTime(MIX.sfx * 0.4, ctx.currentTime, 0.08); musicBus.gain.setTargetAtTime(MIX.music * 0.35, ctx.currentTime, 0.1);
+  s.onended = () => { if (voSrc === s) { voSrc = null; sfxBus.gain.setTargetAtTime(MIX.sfx, ctx.currentTime, 0.25); musicBus.gain.setTargetAtTime(MIX.music, ctx.currentTime, 0.4); } };
+  return b.duration;
+}
+export function stopVoice(keepDuck) { if (voSrc) { try { voSrc.onended = null; voSrc.stop(); } catch (e) {} voSrc = null; } if (!keepDuck && ctx) { sfxBus.gain.setTargetAtTime(MIX.sfx, ctx.currentTime, 0.2); musicBus.gain.setTargetAtTime(MIX.music, ctx.currentTime, 0.3); } }
+export const voLen = id => (VO[id] && VO[id].duration) || voDur[id] || 0;
 export function setVolume(v) { setMix({ master: v }); }
 export function setMix(m) { Object.assign(MIX, m); if (master) { master.gain.value = MIX.master; sfxBus.gain.value = MIX.sfx; musicBus.gain.value = MIX.music; } }
 

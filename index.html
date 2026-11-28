@@ -128,6 +128,25 @@ body.touch #progWrap{display:none}
 @media (max-height:480px){.setrow{padding:3px 0;font-size:14px}.setcard{padding:14px 22px}}
 .setrow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) 56px;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:15px}
 .setrow input[type=range]{width:100%;height:30px;accent-color:#ffd34d}.setrow b{text-align:right;color:#ffd34d;font-variant-numeric:tabular-nums}
+
+/* ---- cinematics ---- */
+#cine{position:fixed;inset:0;pointer-events:none;z-index:45;display:none;font-family:inherit}
+#cine .bar{position:absolute;left:0;right:0;height:0;background:#000;transition:height .7s ease}
+#cine .bar.t{top:0}#cine .bar.b{bottom:0}
+#cine.on .bar{height:12vh}
+#cineFade{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .8s}
+#cineCard{position:absolute;left:0;right:0;top:34%;text-align:center;opacity:0;transition:opacity .9s,transform 1.2s;transform:scale(.96);color:#fff;text-shadow:0 4px 24px #000}
+#cineCard.show{opacity:1;transform:scale(1)}
+#cineCard .k{font-size:clamp(12px,2.2vw,18px);letter-spacing:.45em;color:#ffd34d;text-transform:uppercase}
+#cineCard .n{font-size:clamp(30px,7vw,72px);font-weight:900;letter-spacing:.06em;margin:.08em 0;line-height:1.05}
+#cineCard .s{font-size:clamp(12px,2vw,17px);opacity:.85;font-style:italic}
+#cineCard.boss{top:15%}#cineCard.boss .n{color:#ff4a4a;font-size:clamp(28px,6.5vw,64px)}
+#cineSub{position:absolute;left:8%;right:8%;bottom:calc(12vh + 14px);text-align:center;font-size:clamp(14px,2.3vw,20px);color:#fff;text-shadow:0 2px 6px #000,0 0 2px #000;opacity:0;transition:opacity .25s}
+#cineSub.show{opacity:1}#cineSub b{margin-right:.4em}
+#cineSkip{position:absolute;right:max(14px,env(safe-area-inset-right));top:calc(12vh + 10px);pointer-events:auto;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:20px;padding:7px 14px;font-size:13px;letter-spacing:.08em;display:none}
+#cine.skip #cineSkip{display:block}
+#beatSub{position:fixed;left:10%;right:10%;bottom:22%;text-align:center;font-size:clamp(13px,2vw,17px);color:#fff;text-shadow:0 2px 6px #000;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s}
+#beatSub.show{opacity:1}#beatSub b{margin-right:.4em}
 </style>
 </head>
 <body>
@@ -154,6 +173,7 @@ body.touch #progWrap{display:none}
   <div class="help"><b>PC:</b> WASD move · Mouse aim/fire · Right-click shove · E use/revive (hold) · H heal nearby teammate · R reload · 1-5 / wheel switch · Z scope · F flashlight · Space jump / climb onto cars &amp; ledges · Shift walk<br><b>Mobile (landscape):</b> left thumb moves · drag right side to look · FIRE · USE (hold to revive) · tap item slots</div>
 </div>
 
+<div id="cine"><div class="bar t"></div><div class="bar b"></div><div id="cineFade"></div><div id="cineCard"><div class="k"></div><div class="n"></div><div class="s"></div></div><div id="cineSub"></div><button id="cineSkip">SKIP ▸▸</button></div><div id="beatSub"></div>
 <div id="hud">
   <div id="hurt"></div><div id="bile"></div><div id="wailer"></div><div id="scope"></div>
   <img id="vm" alt=""><div id="muzzle"></div>

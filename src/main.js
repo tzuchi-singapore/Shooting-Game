@@ -12,7 +12,8 @@ import { Rig, survivorPose, zombiePose } from './rig.js';
 import * as FX from './fx.js';
 import { WCFG, ICFG, initWeapons3D, weaponProto, itemProto, cloneWeapon, loadRaw } from './weapons3d.js';
 import { SURVIVORS, WEAPONS, ITEMS, INFECTED, DIFFICULTY } from './data.js';
-import { initAudio, sfx as sfx0, startAmbience, setTension, setVolume, setMix, loop as sfxLoop, stopLoops } from './audio.js';
+import { initAudio, sfx as sfx0, startAmbience, setTension, setVolume, setMix, loop as sfxLoop, stopLoops, voice, stopVoice, voLen } from './audio.js';
+import { STORY, CAST } from './story.js';
 import { Peer } from 'peerjs';
 function sfx(n, v, r) { sfx0(n, v, r); if (NET.mode === 'host' && G && G.netLive && NET_SFX.has(n)) NET.ev.push({ e: 'sfx', n, v, r }); }
 
@@ -447,6 +448,7 @@ function spawnZombie(type, x, z, opts = {}) {
   zombies.push(zb); zb.nid = ++G.zSeq;
   zb.glbId = type === 'walker_m' ? 'walker_male' : type === 'walker_f' ? 'walker_female' : ['riot', 'clown', 'shopper', 'janitor'].includes(type) ? d.sprite : type;
   if (d.special && !opts.quiet) { sfx(type === 'rider' ? 'laugh' : type === 'pouncer' ? 'screech' : 'groan', 0.6); }
+  if (d.boss && STORY.boss[type] && G.running && !isClient()) { G.seenBoss = G.seenBoss || {}; if (!G.seenBoss[type]) { G.seenBoss[type] = 1; setTimeout(() => { if (G.running && !zb.dead) { bossReveal(zb, type); if (isHost()) netEv({ e: 'boss', k: type }); } }, 350); } }
   return zb;
 }
 
@@ -805,7 +807,7 @@ let sens = SET.look;
 function addLook(dx, dy, kx, ky) { const z = G && G.zoom ? SET.aim : 1; input.lookX += dx * kx * SET.look * z; input.lookY += dy * ky * SET.look * SET.lookY * z * (SET.invertY ? -1 : 1); }
 addEventListener('keydown', e => {
   keys[e.code] = true; if (!G || !G.running) return;
-  if (e.code === 'Escape' && !document.pointerLockElement) togglePause();
+  if (e.code === 'Escape' && !document.pointerLockElement && !CINE.on) togglePause();
   if (G.paused) return;
   if (e.code === 'KeyR') startReload(player);
   if (e.code === 'Digit1') selectSlot('primary'); if (e.code === 'Digit2') selectSlot('secondary'); if (e.code === 'Digit3') selectSlot('throwable'); if (e.code === 'Digit4') selectSlot('medkit'); if (e.code === 'Digit5') selectSlot('pills');
@@ -824,7 +826,7 @@ addEventListener('mouseup', e => { if (e.button === 0) input.fire = false; });
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => { if (Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250) return; if (document.pointerLockElement && G && !G.paused) { addLook(e.movementX, e.movementY, 0.0022, 0.0022); } });
 addEventListener('wheel', e => { if (!G || !G.running) return; const order = ['primary', 'secondary', 'throwable', 'medkit', 'pills']; const avail = order.filter(s => player.inv[s]); let i = avail.indexOf(player.slot); i = (i + (e.deltaY > 0 ? 1 : -1) + avail.length) % avail.length; selectSlot(avail[i]); });
-document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && G && G.running && !G.paused && !G.over && !G.won && !isTouch) togglePause(true); });
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && G && G.running && !G.paused && !G.over && !G.won && !isTouch && !CINE.on) togglePause(true); });
 
 // ---- touch controls ----
 function setupTouch() {
@@ -984,6 +986,7 @@ let prevFire = false, prevUse = false, useHoldT = 0;
 function updatePlayer(dt) {
   const s = player;
   // look
+  if (CINE.on) input.lookX = input.lookY = 0;
   s.yaw -= input.lookX; s.pitch -= input.lookY * (G.zoom ? (G.scope ? 0.4 : 0.7) : 1); if (G.zoom) input.lookX *= G.scope ? 0.4 : 0.7; input.lookX = input.lookY = 0; s.pitch = clamp(s.pitch, -1.45, 1.45);
   if (s.dead) { // spectate a living teammate
     const alive = survivors.find(o => !o.dead && o !== s); if (alive) { camera.position.lerp(eyePos(alive).add(new THREE.Vector3(0, 1.5, 2.5)), 0.05); camera.lookAt(eyePos(alive)); }
@@ -991,7 +994,7 @@ function updatePlayer(dt) {
   }
   let mx = input.mx, mz = input.mz; if (keys.KeyW) mz -= 1; if (keys.KeyS) mz += 1; if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
   const pinned = !!s.pinnedBy;
-  if (s.incap || pinned || s.healTarget || s.beingHealed) { mx = mz = 0; }
+  if (s.incap || pinned || s.healTarget || s.beingHealed || CINE.on) { mx = mz = 0; }
   const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
   let speed = keys.ShiftLeft ? 3.2 : 6.6; if (totalHp(s) < 40) speed = 4.6; if (s.adren > 0) speed = 8; if (s.biled > 0) speed *= 0.95; if (G.zoom) speed *= 0.6;
   const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
@@ -1009,13 +1012,13 @@ function updatePlayer(dt) {
   if (isClient()) { NET.fireHeld = !!input.fire && !pinned; if ((input.fire || tapF) && (!prevFire || tapF)) NET.ctr.fire++; }
   if (s.incap) { // incapped: can still shoot pistol
     if (input.fire && s.inv.secondary && !WEAPONS[s.inv.secondary.id].melee) { s.slot = 'secondary'; useWeapon(s, dt, true, !prevFire); }
-  } else if (!pinned) useWeapon(s, dt, fire, first);
+  } else if (!pinned && !CINE.on) useWeapon(s, dt, fire, first);
   prevFire = input.fire;
   if ((input.shove) && !s.incap && !pinned) shove(s); input.shove = false;
   s.shoveCd -= dt; s.shoveFatigue = Math.max(0, s.shoveFatigue - dt * 0.8);
   // use / interact
   const tapU = input.useTap; input.useTap = false;
-  const use = (keys.KeyE || input.use || tapU) && !s.incap && !pinned;
+  const use = (keys.KeyE || input.use || tapU) && !s.incap && !pinned && !CINE.on;
   const healTap = (input.healTap || (keys.KeyH && !prevHealKey)) && !s.incap && !pinned; input.healTap = false; prevHealKey = !!keys.KeyH;
   if (isClient()) { NET.useHeld = !!use; if (use && (!prevUse || tapU)) NET.ctr.use++; if (healTap) NET.ctr.heal++; }
   handleUse(s, dt, use, use && (!prevUse || tapU), healTap); prevUse = use;
@@ -1935,12 +1938,12 @@ function bangShutter(sh, z, dt) {
 }
 function startShutterEvent() {
   G.s2.phase = 1; G.s2.crescT = 0; G.tension = 1; sfx('horde', 1); sfx('alarm', 0.5);
-  callout('The horde heard you! Close all 3 security shutters!', '#ffd34d');
+  callout('The horde heard you! Close all 3 security shutters!', '#ffd34d'); beat('s2_shutters');
 }
 function startMallFinale() {
   const D = DIFFICULTY[G.diff];
   G.s2.phase = 3; G.s2.finT = 150; G.s2.waveT = 6; G.checkpoint = 2; G.finale = true; G.s2.radioLamp.material.color.set(0x30ff60);
-  sfx('radio', 1); setTimeout(() => G.running && sfx('alarm', 0.5), 2600); sfx('horde', 0.8); G.tension = 1; shake(0.3);
+  sfx('radio', 1); beat('s2_finale'); setTimeout(() => G.running && sfx('alarm', 0.5), 2600); sfx('horde', 0.8); G.tension = 1; shake(0.3);
   callout('“Chopper inbound — two and a half minutes. HOLD THAT FOOD COURT!”', '#8dff9e');
 }
 function chopperArrives() {
@@ -2138,7 +2141,7 @@ function buildSkyPark() {
   const pad = pm(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ map: canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#3a3a44'; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, TAU); g.fill(); g.strokeStyle = '#ffd34d'; g.lineWidth = 12; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 14, 0, TAU); g.stroke(); g.fillStyle = '#fff'; g.font = '900 150px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('H', w / 2, h / 2 + 8); }) }), 6, 0.03, 4); pad.rotation.x = -Math.PI / 2; worldGroup.add(pad);
   s.chopper = { g: mallProp('m_helicopter', 6, 0, 4, Math.PI, { h: 4.4, rot: -Math.PI / 2, lod: false, onGLB: (hd, inner, sz) => rotorFX(hd, sz) }, chopperModel), t: 0 };
   // loungers facing the pool, palms & garden beds on the city side, sky bar
-  for (let z = -20; z >= -92; z -= 6) sp3('s3_sun_lounger', -2, z, -Math.PI / 2, { w: 2.1, lod: 40 }, FB3.lounger, { x0: -2.45, x1: -1.55, z0: z - 1.05, z1: z + 1.05, h: 0.55 });
+  for (let z = -20; z >= -92; z -= 6) sp3('s3_sun_lounger', -2, z, -Math.PI / 2, { w: 2.1, rot: Math.PI / 2, lod: 40 }, FB3.lounger, { x0: -2.45, x1: -1.55, z0: z - 1.05, z1: z + 1.05, h: 0.55 });
   for (let z = -18; z >= -96; z -= 13) { sp3('s3_palm_planter', 6, z, rand(0, 6), { h: 3.6, lod: 50 }, FB3.palm, { x0: 5.35, x1: 6.65, z0: z - 0.65, z1: z + 0.65, h: 0.8 }); addBox(13.5, 0, z - 6, 5, 0.9, 4, lm(0x3a7a3a)); }
   sp3('s3_sky_bar', 12, -58, -Math.PI / 2, { w: 5.2 }, FB3.bar, { x0: 10.9, x1: 13.1, z0: -60.7, z1: -55.3, h: 1.15 });
   [[3, -40], [3, -78], [10, -36]].forEach(([x, z]) => sp3('s3_luggage_trolley', x, z, rand(0, 6), { h: 1.8 }, FB3.trolley, { x0: x - 0.6, x1: x + 0.6, z0: z - 0.4, z1: z + 0.4, h: 1.0 }));
@@ -2237,7 +2240,8 @@ function buildShops() {
   const BR = [-118, -152, -186]; s.bridges = BR;
   const gaps = BR.map(z => [z - 2, z + 2]);
   railXgaps(C - 4, -96, -204, 0, gaps); railXgaps(C + 4, -96, -204, 0, gaps); railZ(-96, C - 4, C + 4, 0); railZ(-204, C - 4, C + 4, 0);
-  BR.forEach(z => { railZ(z + 2.1, C - 4, C + 4, 0); railZ(z - 2.1, C - 4, C + 4, 0); floorPlane(C, z, 8, 4, MAT.marble, 0.06); mallProp('s3_canal_bridge', C, 0, z, Math.PI / 2, { w: 8.6, lod: 60, onGLB: (hd, inner) => { inner.scale.y = 0.35; } }, () => grp(pm(new THREE.BoxGeometry(8, 0.25, 4), MAT.marble, 0, 0.12, 0))); });
+  BR.forEach(z => { railZ(z + 2.1, C - 4.3, C + 4.3, 0.7); railZ(z - 2.1, C - 4.3, C + 4.3, 0.7); mallProp('s3_canal_bridge', C, 0, z, 0, { w: 9.4, lod: 60, onGLB: (hd, inner) => { inner.scale.y *= 0.42; } }, () => grp(pm(new THREE.BoxGeometry(8.6, 0.25, 4), MAT.marble, 0, 0.6, 0)));
+    colliders.push({ x0: C - 4.7, x1: C, z0: z - 2, z1: z + 2, y0: 0, h: 0.8, ramp: true, axis: 'x', a0: C - 4.7, a1: C, ya: 0, yb: 0.8 }, { x0: C, x1: C + 4.7, z0: z - 2, z1: z + 2, y0: 0, h: 0.8, ramp: true, axis: 'x', a0: C, a1: C + 4.7, ya: 0.8, yb: 0 }); });
   [[-100], [-135], [-170], [-199]].forEach(([z], i) => mallProp('s3_sampan', C + (i % 2 ? 1 : -1) * 0.6, 0, z, i * 0.2, { w: 4.6, rot: Math.PI / 2, lod: 50 }, FB3.sampan));
   // boutiques along both walls
   const NAMES = ['LUXE', 'ORCHID', 'JADE & CO', 'SILK ROAD', 'TIMEPIECE', 'KOPI BAR', 'PERFUMERIE', 'GELATO', 'LEATHER', 'PEARL', 'SNEAKS', 'TEA HOUSE'];
@@ -2248,7 +2252,7 @@ function buildShops() {
     const sg = pm(new THREE.PlaneGeometry(6, 1.0), new THREE.MeshBasicMaterial({ map: signTex(NAMES[n % 12], COLS[n % 12]) }), x - sd * 0.1, 4.8, z - 9); sg.rotation.y = -sd * Math.PI / 2; worldGroup.add(sg);
     const inside = pm(new THREE.PlaneGeometry(14, 4), new THREE.MeshBasicMaterial({ map: productTex(n % 6) }), x + sd * 0.15, 2.1, z - 9); inside.rotation.y = -sd * Math.PI / 2; worldGroup.add(inside); n++;
   }
-  for (const sd of [-1, 1]) for (const z of [-104, -134, -164, -196]) { const x = C + sd * 12; sp3('s3_boutique_kiosk', x, z + (sd > 0 ? 8 : 0), sd < 0 ? Math.PI / 2 : -Math.PI / 2, { w: 2.2, lod: 40 }, FB3.kiosk, { x0: x - 0.6, x1: x + 0.6, z0: z + (sd > 0 ? 8 : 0) - 1.1, z1: z + (sd > 0 ? 8 : 0) + 1.1, h: 1.05 }); }
+  for (const sd of [-1, 1]) for (const z of [-104, -134, -164, -196]) { const x = C + sd * 12; sp3('s3_boutique_kiosk', x, z + (sd > 0 ? 8 : 0), sd < 0 ? Math.PI / 2 : -Math.PI / 2, { w: 2.3, lod: 40 }, FB3.kiosk, { x0: x - 0.6, x1: x + 0.6, z0: z + (sd > 0 ? 8 : 0) - 1.1, z1: z + (sd > 0 ? 8 : 0) + 1.1, h: 1.05 }); }
   for (const sd of [-1, 1]) for (const z of [-112, -146, -180]) sp3('s3_palm_planter', C + sd * 6.5, z, rand(0, 6), { h: 3.6, lod: 50 }, FB3.palm, { x0: C + sd * 6.5 - 0.65, x1: C + sd * 6.5 + 0.65, z0: z - 0.65, z1: z + 0.65, h: 0.8 });
   [[-9, -125], [10, -158], [-13, -190]].forEach(([dx, z]) => sp3('s3_luggage_trolley', C + dx, z, rand(0, 6), { h: 1.8 }, FB3.trolley, { x0: C + dx - 0.6, x1: C + dx + 0.6, z0: z - 0.4, z1: z + 0.4, h: 1.0 }));
   mallLight(C, 7.5, -150, 0xfff0d8, 18, 60);
@@ -2271,19 +2275,19 @@ function buildBusBay() {
   s3Wall(C - 44, C - 40, -300, -210); s3Wall(C + 40, C + 44, -300, -210); s3Wall(C - 44, C + 44, -290, -286);
   addBox(C, 0, -284, 80, 1.0, 0.6, MAT.concrete);
   // dressing
-  sp3('s3_bus_stop', C + 14, -224, 0, { w: 4.8 }, FB3.busstop, { x0: C + 11.8, x1: C + 16.2, z0: -225.1, z1: -224.6, h: 2.6 });
+  sp3('s3_bus_stop', C + 14, -224, Math.PI, { w: 4.8 }, () => { const g = FB3.busstop(); g.rotation.y = Math.PI; return grp(g); }, { x0: C + 11.8, x1: C + 16.2, z0: -223.4, z1: -222.9, h: 2.6 });
   for (const x of [-34, -22, 22, 34]) sp3('s3_palm_planter', C + x, -218, rand(0, 6), { h: 3.8, lod: 60 }, FB3.palm, { x0: C + x - 0.65, x1: C + x + 0.65, z0: -218.65, z1: -217.35, h: 0.8 });
   car(C - 26, -268, 0.2); car(C + 24, -272, -0.15); car(C - 8, -276, Math.PI / 2 + 0.2); car(C + 30, -232, Math.PI / 2);
   mallProp('m_barricade', C - 16, 0, -230, 0, { w: 2.3 }, FB.barricade); colliders.push({ x0: C - 17.1, x1: C - 14.9, z0: -230.6, z1: -229.4, y0: 0, h: 1.0 });
   mallProp('m_barricade', C + 6, 0, -228, 0.2, { w: 2.3 }, FB.barricade); colliders.push({ x0: C + 4.9, x1: C + 7.1, z0: -228.6, z1: -227.4, y0: 0, h: 1.0 });
   lamp(C - 30, -240, true); lamp(C + 30, -240, true);
   // emergency intercom + the shuttle bus (parked off-screen until called)
-  mallProp('s3_intercom_panel', C - 12, 0, -212, 0, { h: 1.9 }, FB3.intercom);
+  mallProp('s3_intercom_panel', C - 12, 0, -212, Math.PI, { h: 1.9 }, FB3.intercom);
   s.callLamp = pm(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3030 }), C - 12, 2.1, -211.8); worldGroup.add(s.callLamp);
   interactables.push({ pos: V3(C - 12, 0, -213.4), kind: 'radio', hold: 2, label: 'Emergency intercom: call for help (starts the FINALE!)', avail: () => s.phase === 8, onUse: () => s3CallBus() });
-  s.bus = { g: mallProp('s3_shuttle_bus', C - 90, -50, BZ, 0, { w: 11, lod: false }, FB3.bus), t: -1, col: { x0: C - 5.6, x1: C + 5.6, z0: BZ - 1.5, z1: BZ + 1.5, y0: 0, h: 3.2, disabled: true } };
+  s.bus = { g: mallProp('s3_shuttle_bus', C - 90, -50, BZ, 0, { w: 11, rot: Math.PI / 2, lod: false }, FB3.bus), t: -1, col: { x0: C - 5.6, x1: C + 5.6, z0: BZ - 1.5, z1: BZ + 1.5, y0: 0, h: 3.2, disabled: true } };
   colliders.push(s.bus.col);
-  s.bus.driver = makeBillboard('bus_driver', 1.5); s.bus.driver.root.visible = false;
+  s.bus.driver = { root: mallProp('bus_driver', C + 2.6, 0, BZ + 2.4, 0, { h: 1.5, lod: false }, () => makeBillboard('bus_driver', 1.5).root) }; s.bus.driver.root.visible = false;
   mallLight(C, 6, -225, 0xffd8a8, 14, 40);
 }
 
@@ -2302,12 +2306,12 @@ function buildStage3() {
 // ---------- events ----------
 function s3CallLift() {
   const s = G.s3; s.phase = 2; s.eta = 55; s.waveT = 3; G.tension = 1; sfx('button', 0.7); sfx('ding', 0.6, 0.7);
-  sfx('horde', 1); callout('“Lift called from B1… it will take a while.” — HOLD THE LOBBY!', '#ffd34d');
+  sfx('horde', 1); callout('“Lift called from B1… it will take a while.” — HOLD THE LOBBY!', '#ffd34d'); beat('s3_lift');
 }
 function s3LiftArrives() { const s = G.s3; s.phase = 3; s.liftA.open = true; sfx('ding', 1); sfx('liftdoor', 0.9); callout('The lift is here! EVERYONE IN!', '#8dff9e'); }
 function s3StartRide() {
   const s = G.s3; s.phase = 4; s.ride = 0; s.liftA.open = false; G.noMobs = true; G.mobQueue = 0; G.relax = 14; G.specT = Math.max(G.specT, 20); sfx('liftdoor', 0.9);
-  callout('Doors closing… going down!', '#8dff9e');
+  callout('Doors closing… going down!', '#8dff9e'); beat('s3_ride');
 }
 function s3Teleport() { // SkyPark cabin → casino cabin (rotated 180°)
   const s = G.s3, C = S3.CX;
@@ -2315,20 +2319,20 @@ function s3Teleport() { // SkyPark cabin → casino cabin (rotated 180°)
   netEv({ e: 'st', k: 'turn' });
   zombies.forEach(z => { if (z.pos.x < 700 && !z.dead) { z.dead = true; z.deathT = 2; } });
   s.phase = 5; G.noMobs = false; G.checkpoint = 1; G.relax = 12; s.liftB.open = true; sfx('ding', 1); sfx('liftdoor', 0.9);
-  callout('B1 — GRAND CASINO. The floor is in LOCKDOWN — find the security office!', '#ffd34d');
+  callout('B1 — GRAND CASINO. The floor is in LOCKDOWN — find the security office!', '#ffd34d'); beat('s3_casino'); beat('s3_lockdown');
 }
 function s3Override() {
   const s = G.s3; s.phase = 6; s.eta = 45; s.waveT = 2; G.tension = 1; s.secLamp.material.color.set(0xffc030);
   sfx('button', 0.8); sfx('alarm', 0.7); sfx('horde', 1); callout('Override accepted — exit unlocking in 45s. The alarm woke the whole floor!', '#ffd34d');
-  const b = spawnZombie('pitboss', S3.CX, -82); G.boss = b; b.state = 'chase'; setTimeout(() => { if (G.running && G.stage === 3) { sfx('roar_long', 1, 0.85); shake(0.6); callout('THE PIT BOSS crashes out of the cashier cage!', '#ff3b3b'); } }, 600);
+  const b = spawnZombie('pitboss', S3.CX, -82); G.boss = b; b.state = 'chase'; setTimeout(() => { if (G.running && G.stage === 3) { sfx('roar_long', 1, 0.85); shake(0.6);  } }, 600);
 }
-function s3OpenExit() { const s = G.s3; s.phase = 7; s.exitOpen = true; s.secLamp.material.color.set(0x30ff60); sfx('door_open', 1); sfx('shutter', 0.8); callout('The casino exit is open! Through the Shoppes to the bus bay!', '#8dff9e'); }
+function s3OpenExit() { const s = G.s3; s.phase = 7; s.exitOpen = true; s.secLamp.material.color.set(0x30ff60); sfx('door_open', 1); sfx('shutter', 0.8); callout('The casino exit is open! Through the Shoppes to the bus bay!', '#8dff9e'); setTimeout(() => G.running && beat('s3_shops'), 9000); }
 function s3CallBus() {
   const s = G.s3; s.phase = 9; s.finT = 120; s.waveT = 5; G.finale = true; G.checkpoint = 2; s.callLamp.material.color.set(0x30ff60);
   sfx('radio', 1); sfx('button', 0.6); setTimeout(() => G.running && sfx('alarm', 0.4), 2400); sfx('horde', 1); G.tension = 1; shake(0.3);
-  callout('“Uncle driving the shuttle bus coming! Two minutes ah — hold on!”', '#8dff9e');
+  callout('Shuttle bus ETA 2 minutes — hold the bus bay!', '#8dff9e'); beat('s3_call');
 }
-function s3BusArrives() { const s = G.s3; s.phase = 10; s.bus.t = 0; sfx('bushorn', 1); callout('BEEP BEEP! The shuttle bus is pulling in!', '#8dff9e'); G.mobQueue += Math.round(25 * DIFFICULTY[G.diff].horde); }
+function s3BusArrives() { const s = G.s3; s.phase = 10; s.bus.t = 0; sfx('bushorn', 1); callout('BEEP BEEP! The shuttle bus is pulling in!', '#8dff9e'); beat('s3_busarrive'); G.mobQueue += Math.round(25 * DIFFICULTY[G.diff].horde); }
 
 // ---------- per-frame visuals (host AND clients) ----------
 const S3FOG = [[0x6a4a78, 60, 520], [0x2a1420, 16, 80], [0x3b3148, 20, 110], [0x1a1830, 18, 160]];
@@ -2336,7 +2340,7 @@ const _fc = new THREE.Color();
 function s3Visual(dt) {
   const s = G.s3; if (!s) return; s.introT += dt;
   // fog / sky per area, smoothly
-  const a = s3Area(player.pos), F = S3FOG[a];
+  const a = s3Area(player.pos), F = S3FOG[a]; if (!isClient() && !s.bPool && STAGE3.wade(player.pos)) { s.bPool = 1; beat('s3_pool'); }
   _fc.set(F[0]); scene.fog.color.lerp(_fc, Math.min(1, dt * 2)); scene.background.copy(scene.fog.color);
   scene.fog.near += (F[1] - scene.fog.near) * Math.min(1, dt * 2); scene.fog.far += (F[2] - scene.fog.far) * Math.min(1, dt * 2);
   if (a === 1 && !s.amb) s.amb = sfxLoop('casino', 0.32); else if (a !== 1 && s.amb) { s.amb.stop(); s.amb = null; }
@@ -2417,7 +2421,7 @@ const STAGE3 = {
     const s = G.s3, C = S3.CX; s3Visual(dt);
     if (s.phase === 0) {
       G.obj = V3(0, 0, -104); $('objective').textContent = 'Cross the SkyPark to the Sky Restaurant at the north end';
-      if (G.humans.some(h => h.pos.z < -106 && h.pos.x < 700)) { s.phase = 1; const g = spawnZombie('gourmand', 11, -130); g.state = 'chase'; G.boss = g; sfx('roar_long', 1, 0.8); shake(0.6); callout('THE GOURMAND storms out of the kitchen!', '#ff3b3b'); G.tension = 1; }
+      if (G.humans.some(h => h.pos.z < -106 && h.pos.x < 700)) { s.phase = 1; const g = spawnZombie('gourmand', 11, -130); g.state = 'chase'; G.boss = g; sfx('roar_long', 1, 0.8); shake(0.6); G.tension = 1; setTimeout(() => G.running && beat('s3_resto'), 5000); }
     }
     if (s.phase === 1) { G.obj = V3(3.5, 0, -146.6); $('objective').textContent = 'Call the lift in the lobby behind the restaurant'; }
     if (s.phase === 2) {
@@ -2441,7 +2445,7 @@ const STAGE3 = {
       $('objective').textContent = `Survive! Casino exit unlocks in ${Math.max(0, Math.ceil(s.eta))}s`;
       if (s.eta <= 0) s3OpenExit();
     }
-    if (s.phase === 7) { const a = s3Area(teamCentroid()); G.obj = a <= 1 ? V3(C, 0, -93) : V3(C, 0, -212); $('objective').textContent = a <= 1 ? 'Head through the exit into the Shoppes' : 'Cross the canal arcade to the bus bay'; if (G.humans.some(h => h.pos.z < -213 && h.pos.x > 700)) { s.phase = 8; G.checkpoint = 2; G.relax = 15; callout('The bus bay! Find a way to call for help.', '#ffd34d'); } }
+    if (s.phase === 7) { const a = s3Area(teamCentroid()); G.obj = a <= 1 ? V3(C, 0, -93) : V3(C, 0, -212); $('objective').textContent = a <= 1 ? 'Head through the exit into the Shoppes' : 'Cross the canal arcade to the bus bay'; if (G.humans.some(h => h.pos.z < -213 && h.pos.x > 700)) { s.phase = 8; G.checkpoint = 2; G.relax = 15; callout('The bus bay! Find a way to call for help.', '#ffd34d'); beat('s3_busbay'); } }
     if (s.phase === 8) { G.obj = V3(C - 12, 0, -213.4); $('objective').textContent = 'Use the emergency intercom to call for help'; }
     if (s.phase === 9) {
       s.finT -= dt; s.waveT -= dt; G.obj = V3(C, 0, -222);
@@ -2479,6 +2483,137 @@ const STAGE3 = {
     event(e) { if (e.k === 'turn') player.yaw += Math.PI; },
   },
 };
+
+// ============================================================
+//  CINEMATICS & STORY — letterboxed camera shots, title cards, voiced subtitles (L4D2-style)
+//  mode 'live'  : world keeps running, player input locked (intros, co-op safe)
+//  mode 'slow'  : world in slow motion (boss reveals, single player)
+//  mode 'still' : world frozen except visuals (outros after victory, prologue)
+// ============================================================
+const CINE = { on: false, scale: 1 };
+function lineLen(l) { return voLen(l.id) || 0.9 + l.text.length * 0.058; }
+function subHTML(l) { const c = CAST[l.who]; return (c && c.name ? `<b style="color:${c.color}">${c.name}:</b>` : '') + `<span${l.who === 'narrator' ? ' style="font-style:italic"' : ''}>${l.text.replace(/\[.*?\]/g, '—')}</span>`; }
+function camClear(target, p) { // pull the camera toward its target until nothing blocks the view
+  for (let k = 1; k > 0.15; k -= 0.1) { const q = target.clone().lerp(p, k); if (los(target, q, 0, 0)) return q; } return target.clone().lerp(p, 0.15);
+}
+function playCine(c) {
+  if (CINE.on) endCine(true);
+  Object.assign(CINE, { on: true, t: 0, c, li: 0, sub: null, cardOn: false, scale: c.mode === 'slow' ? 0.22 : 1 });
+  let t = c.lineStart ?? 0.8; c.lines = (c.lines || []).map(l => { const o = { ...l, at: t, len: lineLen(l) }; t += o.len + 0.3; return o; });
+  c.total = Math.max(c.minDur || 0, t + (c.tail ?? 0.6), (c.shots || []).reduce((a, s) => a + s.d, 0));
+  const shotSum = (c.shots || []).reduce((a, s) => a + s.d, 0) || 1; let acc = 0; (c.shots || []).forEach(s => { s.t0 = acc; s.dd = s.d / shotSum * c.total; acc += s.dd; });
+  const el = $('cine'); el.style.display = 'block'; el.classList.toggle('skip', c.skippable !== false); requestAnimationFrame(() => el.classList.add('on'));
+  $('cineFade').style.opacity = c.black ? 1 : 0; $('hud').style.opacity = 0; $('beatSub').classList.remove('show');
+  if (c.card) { const k = $('cineCard'); k.className = c.card.boss ? 'boss' : ''; k.querySelector('.k').textContent = c.card.k || ''; k.querySelector('.n').textContent = c.card.n || ''; k.querySelector('.s').textContent = c.card.s || ''; }
+  camera.fov = c.fov || 55; camera.updateProjectionMatrix(); document.exitPointerLock?.();
+}
+function endCine(skipped) {
+  if (!CINE.on) return; const c = CINE.c; CINE.on = false; CINE.scale = 1; stopVoice();
+  const el = $('cine'); el.classList.remove('on'); $('cineCard').classList.remove('show'); $('cineSub').classList.remove('show'); $('cineFade').style.opacity = 0; $('hud').style.opacity = '';
+  setTimeout(() => { if (!CINE.on) el.style.display = 'none'; }, 750);
+  camera.fov = 72; camera.updateProjectionMatrix();
+  if (c.onEnd) c.onEnd(skipped);
+  if (G && G.running && !G.won && !G.over && !isTouch && !G.paused) renderer.domElement.requestPointerLock?.();
+}
+function cineUpdate(dt) {
+  const c = CINE.c; CINE.t += dt; const t = CINE.t;
+  // camera
+  const sh = c.shots && (c.shots.find(s => t < s.t0 + s.dd) || c.shots[c.shots.length - 1]);
+  if (sh) {
+    const k = ease(clamp((t - sh.t0) / sh.dd, 0, 1)); const from = typeof sh.from === 'function' ? sh.from() : sh.from, to = typeof sh.to === 'function' ? sh.to() : sh.to;
+    camera.position.lerpVectors(from, to, k); const la = typeof sh.lookA === 'function' ? sh.lookA() : sh.lookA, lb = typeof sh.lookB === 'function' ? sh.lookB() : (sh.lookB || la);
+    camera.lookAt(_cl.lerpVectors(la, lb, k)); if (sh.fov && Math.abs(camera.fov - sh.fov) > 0.2) { camera.fov += (sh.fov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
+  }
+  // title card
+  if (c.card) { const on = t >= (c.card.at || 0) && t < (c.card.at || 0) + (c.card.dur ?? 3.5); if (on !== CINE.cardOn) { CINE.cardOn = on; $('cineCard').classList.toggle('show', on); } }
+  if (c.fadeOutAt != null) $('cineFade').style.opacity = t > c.fadeOutAt ? 1 : (c.black ? 1 : 0);
+  // voiced subtitles
+  const l = c.lines[CINE.li];
+  if (l && t >= l.at) { voice(l.id); $('cineSub').innerHTML = subHTML(l); $('cineSub').classList.add('show'); CINE.sub = l; CINE.li++; }
+  if (CINE.sub && t > CINE.sub.at + CINE.sub.len + 0.15) { $('cineSub').classList.remove('show'); CINE.sub = null; }
+  if (c.onTick) c.onTick(dt, t);
+  if (t >= c.total) endCine(false);
+}
+const _cl = new THREE.Vector3();
+$('cineSkip').addEventListener('click', e => { e.stopPropagation(); if (CINE.on && CINE.c.skippable !== false) endCine(true); });
+addEventListener('keydown', e => { if (CINE.on && CINE.c.skippable !== false && (e.code === 'Space' || e.code === 'Escape' || e.code === 'Enter')) { e.preventDefault(); e.stopPropagation(); endCine(true); } }, true);
+
+// ---- in-game story beats: voiced subtitles, no camera takeover ----
+const BEATS = { q: [], cur: null, t: 0, seen: new Set() };
+function beat(key, fromNet) {
+  const lines = STORY.beats[key]; if (!lines || BEATS.seen.has(key)) return; BEATS.seen.add(key);
+  if (!fromNet && isHost()) netEv({ e: 'beat', k: key });
+  BEATS.q.push(...lines);
+}
+function updateBeats(dt) {
+  if (CINE.on) return; BEATS.t -= dt;
+  if (BEATS.cur && BEATS.t <= 0) { $('beatSub').classList.remove('show'); BEATS.cur = null; BEATS.t = 0.35; }
+  if (!BEATS.cur && BEATS.t <= 0 && BEATS.q.length) { const l = BEATS.q.shift(); BEATS.cur = l; BEATS.t = lineLen(l) + 0.4; voice(l.id, 0.95); $('beatSub').innerHTML = subHTML(l); $('beatSub').classList.add('show'); }
+}
+
+// ---- generic shot builders ----
+function teamFrame() {
+  const alive = survivors.filter(s => !s.dead); const c = new THREE.Vector3(); alive.forEach(s => c.add(s.pos)); c.divideScalar(alive.length || 1);
+  const f = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw)), side = new THREE.Vector3(f.z, 0, -f.x); return { c, f, side };
+}
+const at = (c, f, side, a, up, b) => c.clone().addScaledVector(f, a).addScaledVector(side, b).setY(c.y + up);
+function introShots() {
+  const { c, f, side } = teamFrame(); const head = c.clone().setY(c.y + 1.1);
+  const A0 = camClear(head, at(c, f, side, 16, 10, 7)), A1 = camClear(head, at(c, f, side, 10, 5.5, 3.5));
+  const B0 = camClear(head, at(c, f, side, 3.6, 1.35, -2.4)), B1 = camClear(head, at(c, f, side, 3.0, 1.45, 2.2));
+  const eye = () => eyePos(player), ahead = () => eyePos(player).addScaledVector(f, 12);
+  return [
+    { d: 3, from: A0, to: A1, lookA: head, lookB: head },
+    { d: 4, from: B0, to: B1, lookA: head, lookB: c.clone().setY(c.y + 1.2) },
+    { d: 2.6, from: camClear(head, at(c, f, side, -3.2, 2.4, 0.6)), to: eye, lookA: at(c, f, side, 8, 1.4, 0), lookB: ahead },
+  ];
+}
+function playIntro(stage, cp, after) {
+  const ch = STORY.chapters[stage]; if (!ch || cp) { after && after(); return; }
+  const go = () => playCine({ mode: 'live', shots: introShots(), lines: ch.intro, lineStart: 1.2, card: { k: ch.title, n: ch.name.toUpperCase(), s: ch.sub, at: 0.4, dur: 3.6 }, fov: 58, onEnd: () => { toastStage(); after && after(); } });
+  let seenPro = false; try { seenPro = localStorage.getItem('dc_prologue') === '1'; } catch (e) {}
+  if (stage === 1 && !seenPro) {
+    try { localStorage.setItem('dc_prologue', '1'); } catch (e) {}
+    const { c } = teamFrame(); const sky = c.clone().setY(c.y + 40);
+    playCine({ mode: 'live', black: true, shots: [{ d: 1, from: sky, to: sky.clone().setY(c.y + 30), lookA: c, lookB: c }], lines: STORY.prologue, lineStart: 0.9, card: { k: 'Singapore · 2026', n: 'DEAD CUTE', s: 'Last Stand', at: 0.2, dur: 30 }, fov: 50, tail: 0.8, onEnd: skipped => go() });
+  } else go();
+}
+// ---- boss reveal ----
+function bossReveal(z, type) {
+  const b = STORY.boss[type || z?.type]; if (!b) return;
+  if (NET.mode || !z) { // co-op: no camera grab — banner + voice only
+    const k = $('cineCard'); k.className = 'boss'; k.querySelector('.k').textContent = 'BOSS'; k.querySelector('.n').textContent = b.name; k.querySelector('.s').textContent = b.tag;
+    $('cine').style.display = 'block'; k.classList.add('show'); setTimeout(() => { k.classList.remove('show'); if (!CINE.on) setTimeout(() => { if (!CINE.on) $('cine').style.display = 'none'; }, 900); }, 3200);
+    BEATS.q.unshift(b.line); return;
+  }
+  const head = z.pos.clone().setY(z.pos.y + z.d.h * 0.75); const dir = V3(player.pos.x - z.pos.x, 0, player.pos.z - z.pos.z).normalize(); const side = V3(dir.z, 0, -dir.x);
+  const p0 = camClear(head, z.pos.clone().addScaledVector(dir, 8).addScaledVector(side, -2).setY(z.pos.y + 1.0)), p1 = camClear(head, z.pos.clone().addScaledVector(dir, 5).addScaledVector(side, 1.6).setY(z.pos.y + z.d.h * 0.55));
+  sfx('roar_long', 1, 0.8); shake(0.4);
+  playCine({ mode: 'slow', shots: [{ d: 1, from: p0, to: p1, lookA: () => z.pos.clone().setY(z.pos.y + z.d.h * 0.75) }], lines: [b.line], lineStart: 0.5, card: { boss: true, k: 'BOSS', n: b.name, s: b.tag, at: 0.15, dur: 3.2 }, minDur: 3.6, fov: 50, tail: 0.2 });
+}
+// ---- chapter outro (after the win) ----
+function playOutro(stage, after) {
+  const ch = STORY.chapters[stage]; if (!ch) { after(); return; }
+  const card = { k: `${ch.title} complete`, n: ch.name.toUpperCase(), s: ch.next || 'The survivors press on…' };
+  let shots, onTick;
+  if (stage === 3 && G.s3 && G.s3.bus) { // the shuttle bus pulls away along the bay
+    const bus = G.s3.bus.g; survivors.forEach(s => s.vis.root.visible = false); if (G.s3.bus.driver) G.s3.bus.driver.root.visible = false; const p = bus.position.clone();
+    shots = [{ d: 1, from: p.clone().add(V3(-11, 2.2, 15)), to: p.clone().add(V3(16, 4.5, 18)), lookA: () => bus.position.clone().setY(1.6) }];
+    let v = 0; onTick = (dt, t) => { if (t > 1.2) { v = Math.min(14, v + dt * 4); bus.position.x += v * dt; } if (t > 1.0 && t < 1.1) sfx0('bushorn', 0.8); };
+  } else if (stage === 2 && G.s2 && G.s2.chopper && G.s2.chopper.g) { // chopper lifts off the mall roof
+    const h = G.s2.chopper.g; survivors.forEach(s => s.vis.root.visible = false); const p = h.position.clone();
+    shots = [{ d: 1, from: p.clone().add(V3(10, 2, 10)), to: p.clone().add(V3(16, 6, 4)), lookA: () => h.position.clone().setY(h.position.y + 1.5) }];
+    let v = 0; onTick = dt => { v = Math.min(5, v + dt * 1.2); h.position.y += v * dt; h.rotation.y += dt * 0.15; h.traverse(o => { if (o.userData.rotor) o.userData.rotor.rotation.y += dt * 30; }); };
+  } else { // safe room: slow orbit around the team
+    const { c } = teamFrame(); const head = c.clone().setY(c.y + 1.1);
+    shots = [{ d: 1, from: () => camClear(head, c.clone().add(V3(Math.sin(CINE.t * 0.12) * 4, 1.8, Math.cos(CINE.t * 0.12) * 4))), to: () => camClear(head, c.clone().add(V3(Math.sin(CINE.t * 0.12) * 4, 1.8, Math.cos(CINE.t * 0.12) * 4))), lookA: head }];
+  }
+  playCine({ mode: 'still', shots, lines: ch.outro, lineStart: 1.0, onTick, card: { ...card, at: 0, dur: 0 }, fov: 55, tail: 1.2, onEnd: () => {
+    const k = $('cineCard'); k.className = ''; k.querySelector('.k').textContent = card.k; k.querySelector('.n').textContent = card.n; k.querySelector('.s').textContent = card.s;
+    $('cine').style.display = 'block'; $('cineFade').style.opacity = 0.75; k.classList.add('show'); sfx('win', 0.8);
+    setTimeout(() => { k.classList.remove('show'); $('cineFade').style.opacity = 0; setTimeout(() => $('cine').style.display = 'none', 800); after(); }, 3600);
+  } });
+}
 
 const STAGES = { 1: STAGE1, 2: STAGE2, 3: STAGE3 };
 let STG = STAGE1, CARRY = null;
@@ -2837,7 +2972,10 @@ function newGame(charIdx, diff, checkpoint = 0, stage = 1, carry = null, seed = 
   try { STG.build(); gridN = -1; STG.loot(); if (!isClient()) STG.wanderers(); STG.begin(checkpoint); } finally { Math.random = rnd0; }
   if (carry && !checkpoint) applyCarry(carry);
   survivors.forEach(s => { s.yaw = STG.startYaw || 0; s.pos.y = groundAt(s.pos.x, s.pos.z, s.pos.y + 0.6); });
-  buildTeamHUD(); updateViewmodel(); toastStage();
+  buildTeamHUD(); updateViewmodel();
+  if (CINE.on) endCine(true); BEATS.q.length = 0; BEATS.seen.clear(); BEATS.cur = null; $('beatSub').classList.remove('show');
+  playIntro(STG.id, checkpoint);
+  if (checkpoint) toastStage();
   if (NET.mode) netAfterNewGame();
   $('menu').style.display = 'none'; $('hud').style.display = 'block'; $('over').style.display = 'none';
   camera.fov = 72; camera.far = STG.id === 3 ? 900 : 260; camera.near = STG.id === 3 ? 0.08 : 0.05; camera.updateProjectionMatrix(); $('scope').style.display = 'none'; $('vm').style.visibility = 'visible';
@@ -2881,12 +3019,15 @@ function gameOver() {
   if (isHost()) netHostEnd(false);
 }
 function victory() {
-  if (isClient() || G.won) return; G.won = true; document.exitPointerLock?.(); sfx('win', 1); sfx('door', 1);
-  $('over').style.display = 'flex'; $('overTitle').textContent = STG.winText || 'SAFE ROOM REACHED — YOU SURVIVED!'; $('overTitle').style.color = '#8dff9e';
-  $('overStats').innerHTML = statsHTML(); $('btnCheckpoint').style.display = 'none';
+  if (isClient() || G.won) return; G.won = true; document.exitPointerLock?.(); sfx('door', 1);
   CARRY = survivors.map(s => ({ primary: s.inv.primary?.id, secondary: s.inv.secondary?.id, medkit: s.inv.medkit, pills: s.inv.pills, throwable: s.inv.throwable }));
-  $('btnNext').style.display = STAGES[G.stage + 1] ? 'inline-block' : 'none'; if (STAGES[G.stage + 1]) $('btnNext').textContent = `▶ Continue: Stage ${G.stage + 1} — ${STAGES[G.stage + 1].name}`;
   if (isHost()) netHostEnd(true);
+  playOutro(G.stage, showVictory);
+}
+function showVictory() {
+  sfx('win', 1); $('over').style.display = 'flex'; $('overTitle').textContent = STG.winText || 'SAFE ROOM REACHED — YOU SURVIVED!'; $('overTitle').style.color = '#8dff9e';
+  $('overStats').innerHTML = statsHTML(); $('btnCheckpoint').style.display = 'none';
+  $('btnNext').style.display = STAGES[G.stage + 1] ? 'inline-block' : 'none'; if (STAGES[G.stage + 1]) $('btnNext').textContent = `▶ Continue: Stage ${G.stage + 1} — ${STAGES[G.stage + 1].name}`;
 }
 function statsHTML() {
   const t = (performance.now() - G.startT) / 1000; const p = player.stats;
@@ -2917,8 +3058,14 @@ function zombieVisual(z, i, dt) {
 function frame(now) {
   requestAnimationFrame(frame);
   if ((frameCount = (frameCount + 1) % 20) === 0) fitRenderer();
-  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  let dt = Math.min(0.05, (now - last) / 1000); last = now; const rdt = dt;
   if (!G || !G.running) { renderer.clear(); renderer.render(scene, camera); return; }
+  if (CINE.on && (G.won || G.over || CINE.c.mode === 'still') && !G.paused) { // frozen-world cinematic: visuals only
+    G.time += dt; for (const s of survivors) survivorVisual(s, dt); zombies.forEach((z, i) => { if (!z.removed) zombieVisual(z, i, dt); });
+    if (G.s3) s3Visual(dt); for (let i = 0; i < ANIMS.length; i++) ANIMS[i](dt); updateFX(dt); FX.updateFX(dt);
+    cineUpdate(rdt); if (!NO_RENDER) { renderer.clear(); renderer.render(scene, camera); } return;
+  }
+  if (CINE.on) dt *= CINE.scale;
   if (G.paused || G.over || G.won) { renderer.clear(); renderer.render(scene, camera); if (vm.ready && !G.scope) { renderer.clearDepth(); renderer.render(vmScene, vmCam); } return; }
   G.time += dt; const _t0 = performance.now();
   if (isClient()) clientFrame(dt); else {
@@ -2954,9 +3101,10 @@ function frame(now) {
   if (!isClient()) STG.winCheck();
   for (const d of doorAnims) { d.open += (d.target - d.open) * Math.min(1, dt * 2.5); d.pivot.rotation.y = d.open; }
   FX.updateFX(dt);
-  updateHUD(dt);
+  updateHUD(dt); updateBeats(rdt);
+  if (CINE.on) cineUpdate(rdt);
   const _t1 = performance.now(); if (!NO_RENDER) { renderer.clear(); renderer.render(scene, camera);
-  if (vm.ready && !G.scope && !player.dead) { renderer.clearDepth(); renderer.render(vmScene, vmCam); } }
+  if (vm.ready && !G.scope && !player.dead && !CINE.on) { renderer.clearDepth(); renderer.render(vmScene, vmCam); } }
   const _t2 = performance.now();
   G.perf = G.perf || { upd: 0, ren: 0, n: 0 }; G.perf.upd += _t1 - _t0; G.perf.ren += _t2 - _t1; G.perf.n++;
 }
@@ -3216,11 +3364,17 @@ function netClientEvent(e) {
     case 'barrel': { const b = barrels.find(q => q.bid === e.bid); if (b) { b.dead = true; worldGroup.remove(b.obj); barrels.splice(barrels.indexOf(b), 1); } break; }
     case 'door': if (e.w === 'end' && typeof endDoor !== 'undefined' && endDoor) { endDoor.col.disabled = true; openDoor(endDoor, 1); } break;
     case 'end': netClientEnd(e); break;
+    case 'beat': beat(e.k, true); break;
+    case 'boss': bossReveal(null, e.k); break;
     case 'st': STG.net?.event?.(e); break;
   }
 }
 function netClientEnd(e) {
-  G[e.won ? 'won' : 'over'] = true; document.exitPointerLock?.(); if (e.won) sfx('win', 1);
+  G[e.won ? 'won' : 'over'] = true; document.exitPointerLock?.();
+  if (e.won) { playOutro(G.stage, () => netClientEndShow(e)); return; } netClientEndShow(e);
+}
+function netClientEndShow(e) {
+  if (e.won) sfx('win', 1);
   $('over').style.display = 'flex'; $('overTitle').textContent = e.title; $('overTitle').style.color = e.col; $('overStats').innerHTML = e.stats;
   ['btnRetry', 'btnNext', 'btnCheckpoint'].forEach(b => $(b).style.display = 'none'); $('netWait').style.display = 'block';
 }
@@ -3289,5 +3443,5 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 let touchSetup = false; function setupTouchOnce() { if (!touchSetup) { touchSetup = true; setupTouch(); } }
-window.__game = { get s3() { return G.s3; }, get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
+window.__game = { get s3() { return G.s3; }, get cine() { return CINE; }, playOutro, bossReveal, get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
 boot();
