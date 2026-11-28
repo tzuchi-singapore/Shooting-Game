@@ -1273,6 +1273,7 @@ function updateBot(s, dt) {
   }
   if (s.pinnedBy) { s.vel.set(0, 0, 0); return; }
   if (s.beingHealed) { s.vel.set(0, 0, 0); if (!s.beingHealed.healTarget || s.beingHealed.healTarget !== s) s.beingHealed = null; else { s.yaw = Math.atan2(-(s.beingHealed.pos.x - s.pos.x), -(s.beingHealed.pos.z - s.pos.z)); return; } }
+  if (s.healTarget && s.healTarget !== s && survivors.some(o => o !== s && !o.dead && ((o.pinnedBy && !o.pinnedBy.dead) || (o.incap && o !== s.healTarget)))) cancelHeal(s); // drop the medkit — someone's in trouble
   if (s.healTarget && s.healTarget !== s) { s.vel.set(0, 0, 0); s.slot = 'medkit'; continueHeal(s, dt); return; }
   // decide destination
   const leader = !player.dead ? player : survivors.find(o => !o.dead && o.human && o !== s) || null; // no human left alive → carry on with the mission
@@ -1292,11 +1293,22 @@ function updateBot(s, dt) {
   // defib
   const body = s.inv.medkit === 'defib' && survivors.find(o => o.dead && o.body);
   if (pinnedMate) { // run to the rescue: shove the special off, shoot it point-blank
-    s.reviveT = 0; const lash = pinner.type === 'lasher'; const goal = lash && dist2(pinner.pos, s.pos) > 9 && dist2(pinner.pos, pinnedMate.pos) > 4 ? pinner.pos : pinnedMate.pos;
-    const d2 = dist2(goal, s.pos); if (d2 > 2.0) dest = goal; else wantStop = true;
-    if (d2 < 9 && pinner.type !== 'rammer') { s.yaw = Math.atan2(-(pinner.pos.x - s.pos.x), -(pinner.pos.z - s.pos.z)); shove(s); }
+    // go to whichever is closer — the victim (a shove on them breaks any grab) or the special itself — and shove the moment we're in reach
+    s.reviveT = 0; const ram = pinner.type === 'rammer';
+    const dv = dist2(pinnedMate.pos, s.pos), dp = dist2(pinner.pos, s.pos);
+    const goal = ram ? pinner.pos : (dp < dv ? pinner.pos : pinnedMate.pos), d2 = Math.min(dv, ram ? 1e9 : dp);
+    if (d2 > 1.6) dest = goal; else wantStop = true;
+    if (!ram && (dv < 4.4 || dp < 4.8)) { const tg = dp < 4.8 ? pinner : pinnedMate; s.yaw = Math.atan2(-(tg.pos.x - s.pos.x), -(tg.pos.z - s.pos.z)); if (s.shoveCd > 0.35) s.shoveCd = 0.35; shove(s); }
+    // stuck behind something (slot rows, counters…)? after a moment, squeeze through to the victim
+    if (dest && !ram) { // not getting any closer (sliding along slot rows, counters…)? squeeze through to the victim
+      if (s.rsFor !== pinnedMate || s.rsBest == null) { s.rsFor = pinnedMate; s.rsBest = d2; s.rsT = 0; }
+      if (d2 < s.rsBest - 0.8) { s.rsBest = d2; s.rsT = 0; } else if ((s.rsT += dt) > 0.9) { botCatchUp(s, pinnedMate); s.rsBest = null; }
+    } else s.rsBest = null;
     if (!s.rescueCall || G.time - s.rescueCall > 6) { s.rescueCall = G.time; if (Math.random() < 0.6) callout(`${s.name}: “Hang on ${pinnedMate.isPlayer ? 'buddy' : pinnedMate.name}, I'm coming!”`, s.def.color); }
-  } else if (downed && !(closeThreat && threat.d.boss)) {
+  } else if (downed && (() => { // nearest bot always goes for the revive (unless the boss is literally on top of them); others only if no boss nearby
+      const bossNear = threat && threat.d.boss && !threat.dead ? dist2(threat.pos, downed.pos) : 1e9; if (bossNear < 4) return false;
+      const reviver = survivors.filter(o => !o.dead && !o.incap && !o.human && !o.pinnedBy).sort((a, b) => dist2(a.pos, downed.pos) - dist2(b.pos, downed.pos))[0];
+      return reviver === s || bossNear > 20; })()) {
     dest = downed.pos; if (dist2(downed.pos, s.pos) < 3.5) { wantStop = true; s.reviveT += dt; s.slot = s.inv.primary ? 'primary' : 'secondary'; if (s.reviveT >= 5) { revive(downed, s); s.reviveT = 0; } } else s.reviveT = 0;
   } else { s.reviveT = 0;
     if (pinnedMate && dist2(pinnedMate.pos, s.pos) < 9 && pinnedMate.pinnedBy.type !== 'rammer') { shove(s); s.yaw = Math.atan2(-(pinnedMate.pos.x - s.pos.x), -(pinnedMate.pos.z - s.pos.z)); }
@@ -1333,7 +1345,7 @@ function updateBot(s, dt) {
   if (threat && s.slot !== 'medkit') { acted = true;
     if (s.slot !== 'primary' && s.slot !== 'secondary' || (s.inv.primary && s.slot === 'secondary' && s.inv.primary.mag + s.inv.primary.reserve > 0)) s.slot = s.inv.primary && (s.inv.primary.mag + s.inv.primary.reserve > 0) ? 'primary' : 'secondary';
     const w = curWeapon(s); aimAt(s, threat, dt);
-    const inRange = dist2(threat.pos, s.pos) < (w.melee ? (w.range + 0.6) ** 2 : w.range * w.range);
+    const inRange = dist2(threat.pos, s.pos) < (w.melee ? (w.range + 0.6) ** 2 : w.range * w.range) || (!w.melee && threat === pinner && dist2(threat.pos, s.pos) < 1600 && los(s.pos, threat.pos, 1.5, 1));
     useWeapon(s, dt, inRange, true);
     if (dist2(threat.pos, s.pos) < 2.4 && threat.d.common && Math.random() < 0.05) shove(s);
     if (w.melee && !dest && dist2(threat.pos, s.pos) > 4) dest = threat.pos;
@@ -3443,5 +3455,5 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 let touchSetup = false; function setupTouchOnce() { if (!touchSetup) { touchSetup = true; setupTouch(); } }
-window.__game = { get s3() { return G.s3; }, get cine() { return CINE; }, playOutro, bossReveal, get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
+window.__game = { incapacitate, get s3() { return G.s3; }, get cine() { return CINE; }, playOutro, bossReveal, get pickups() { return pickups; }, get projectiles() { return projectiles; }, NET, netHost: () => netHost(), netJoin: c => netJoin(c), netStartGame: (...a) => netStartGame(...a), fire: (sh, o, d) => fireHitscan(sh, o, d, curWeapon(sh)), testFire: () => addHazard('fire', player.pos.x, player.pos.z - 7, 3.6, 9, player), testBoom: () => explode(player.pos.x + 2, 0.3, player.pos.z - 12, 5, 0, player), get G() { return G; }, get player() { return player; }, survivors, zombies, spawnZombie: (...a) => spawnZombie(...a), newGame: (...a) => newGame(...a), giveWeapon: (...a) => giveWeapon(...a), get STG() { return STG; }, NAV, colliders, interactables, keys, input, groundAt: (...a) => groundAt(...a), tryMantle: (...a) => tryMantle(...a), roomOf: p => roomOf(p), navGoal: (e, g) => navGoal(e, g), tryGLB: id => tryGLB(id), drawMinimap: () => drawMinimap(), victory: () => victory() };
 boot();
