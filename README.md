@@ -17,14 +17,5 @@ Online play is peer-to-peer (WebRTC via PeerJS), so no game server is needed. Th
 
 Built with three.js. Art made with Higgsfield and Tripo 3D. The game code is in `src/`, bundled to `game.js` with esbuild.
 
-## NEW: Dead Cute: Zombie Waves
-**Play:** https://tzuchi-singapore.github.io/Shooting-Game/waves.html
-
-A top-down roguelike wave shooter (portrait, one thumb) using the same chibi survivors, zombies and 3D weapons.
-- Drag anywhere to move; your hero auto-aims (laser sight) and fires. Shoot red barrels to blow up crowds.
-- 3 stages × 10 waves: Container Yard (boss: Juggernaut), Bio Lab (boss: Abomination), Neon Street (double boss).
-- Level up mid-run and pick power-ups: drones, saw blades, molotov rain, tesla coil, mines, split shot, explosive/cryo rounds…
-- Supply drops after each wave swap your gun. Each hero has an ultimate (Inferno Ring, Healing Shockwave, Sentry Turret, Bullet Storm) plus a grenade.
-- Coins carry over: unlock heroes and guns, and upgrade your HQ. Progress is saved on the device.
-
-Code: `waves.html` + `src/waves.js` (plain ES modules, no build step; reuses `src/rig.js`, `src/fx.js`, `src/audio.js`, `src/weapons3d.js`).
+## Also: Dead Cute: Zombie Waves
+A top-down roguelike wave shooter using the same chibi models: https://tzuchi-singapore.github.io/Chibi-shooting-game-2.5D/ (repo: tzuchi-singapore/Chibi-shooting-game-2.5D)
